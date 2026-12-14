@@ -462,7 +462,12 @@
                 const show = input.type === 'password';
                 input.type = show ? 'text' : 'password';
                 btn.setAttribute('aria-pressed', show ? 'true' : 'false');
-                btn.textContent = show ? 'Hide' : 'Show';
+                if (btn.hasAttribute('data-toggle-icon')) {
+                    btn.classList.toggle('is-visible', show);
+                    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+                } else {
+                    btn.textContent = show ? 'Hide' : 'Show';
+                }
             });
         });
 
