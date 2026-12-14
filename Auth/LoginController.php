@@ -59,20 +59,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <body class="auth-body">
 <main class="auth-wrapper">
     <section class="auth-aside">
-        <div class="auth-brand"><?= e(APP_NAME) ?></div>
+        <div class="auth-ambient-glow auth-glow-1" aria-hidden="true"></div>
+        <div class="auth-ambient-glow auth-glow-2" aria-hidden="true"></div>
+        <div class="auth-grid-overlay" aria-hidden="true"></div>
 
         <div class="auth-aside-content">
-            <h1>Welcome back</h1>
-            <p class="auth-aside-subtitle">Sign in to continue securing and managing documents.</p>
-            <div class="auth-aside-divider" aria-hidden="true"></div>
+            <div class="auth-brand-badge" aria-hidden="true">
+                <?= svg_icon('shield', 'icon-md') ?>
+            </div>
+            <h1 class="auth-brand-title"><?= e(APP_NAME) ?></h1>
+            <p class="auth-brand-desc">
+                A security-hardened document management portal with role-based access control, integrity verification, and comprehensive audit logging.
+            </p>
         </div>
     </section>
 
     <section class="auth-panel">
-        <div class="auth-panel-header">
-            <span class="auth-kicker">USER LOGIN</span>
-            <p class="auth-subtitle">Sign in to <?= e(APP_NAME) ?></p>
-        </div>
+        <h2>Sign In</h2>
+        <p class="text-muted mb-3">Enter your credentials to access SecureDocs.</p>
 
         <?php if ($notice !== ''): ?>
             <div class="alert alert-info" role="status">
@@ -104,35 +108,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             <div class="form-group">
                 <label class="form-label" for="password">Password</label>
-                <div class="auth-password-wrap">
-                    <input type="password"
-                           id="password"
-                           name="password"
-                           class="form-control"
-                           maxlength="255"
-                           required
-                           placeholder="Enter your password">
-                    <button type="button"
-                            class="auth-pw-toggle"
-                            data-toggle-pw="password"
-                            data-toggle-icon
-                            aria-label="Show password"
-                            aria-pressed="false">
-                        <?= svg_icon('eye', 'icon-sm') ?>
-                    </button>
-                </div>
+                <input type="password"
+                       id="password"
+                       name="password"
+                       class="form-control"
+                       maxlength="255"
+                       required
+                       placeholder="Enter your password">
             </div>
 
-            <div class="auth-meta-row">
-                <span class="auth-meta-label">Protected Access</span>
-                <span class="auth-version">v<?= e(APP_VERSION) ?></span>
-            </div>
-
-            <button type="submit" class="btn btn-full auth-submit-btn">
-                <span>LOGIN</span>
+            <button type="submit" class="btn btn-primary btn-full">
+                <?= svg_icon('lock', 'icon-xs') ?>
+                <span>Sign In</span>
             </button>
-
-            <p class="auth-legal-note">Authorized personnel only. Sessions expire after 15 minutes of inactivity.</p>
         </form>
     </section>
 </main>

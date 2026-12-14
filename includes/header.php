@@ -63,7 +63,6 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
         </div>
 
         <nav class="sidebar-nav">
-            <div class="nav-group-label">Core Workspace</div>
             <a href="<?= e(app_url('index.php')) ?>"
                class="nav-link <?= $activeNav === 'dashboard' ? 'is-active' : '' ?>">
                 <?= svg_icon('home') ?>
@@ -88,7 +87,6 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
             </a>
 
             <?php if ($user !== null && can_view_audit_logs($user)): ?>
-            <div class="nav-group-label">Security &amp; Governance</div>
             <a href="<?= e(app_url('admin/audit_logs.php')) ?>"
                class="nav-link <?= $activeNav === 'audit_logs' ? 'is-active' : '' ?>">
                 <?= svg_icon('alert') ?>
@@ -109,7 +107,6 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
             </a>
             <?php endif; ?>
 
-            <div class="nav-group-label">Account</div>
             <a href="<?= e(app_url('profile.php')) ?>"
                class="nav-link <?= $activeNav === 'profile' ? 'is-active' : '' ?>">
                 <?= svg_icon('user') ?>

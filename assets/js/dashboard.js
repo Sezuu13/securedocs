@@ -169,13 +169,14 @@
     // -------------------------------------------------------------------------
     // Chart 1: Failed Logins & Unauthorized Attempts (Stacked Bar Chart)
     // -------------------------------------------------------------------------
-    function renderTimeseriesChart(ts) {
+    function renderTimeseriesChart(ts, hiddenSeries) {
         const stage = document.getElementById('chartTimeseriesStage');
         const tableWrap = document.getElementById('chartTimeseriesTable');
         if (!stage || !tableWrap) return;
 
         const labels = ts.labels || [];
         const datasets = ts.datasets || [];
+        const hiddenSet = hiddenSeries instanceof Set ? hiddenSeries : new Set();
 
         // Build accessible table alternative
         clearNode(tableWrap);
@@ -197,87 +198,222 @@
         }
 
         clearNode(stage);
-        const wrap = el('div', { class: 'chart-canvas-wrap' });
-        const w = Math.max(480, labels.length * 24 + 50);
-        const h = 190;
-        const padL = 36;
-        const padB = 26;
-        const padT = 12;
-        const chartH = h - padB - padT;
-        const colW = (w - padL - 12) / Math.max(1, labels.length);
-        const barW = Math.max(8, Math.min(22, colW * 0.68));
 
+        // Compute per-series totals, overall total, and peak bucket
+        const visibleDatasets = datasets.filter((_, i) => !hiddenSet.has(i));
+        const activeDatasets = visibleDatasets.length ? visibleDatasets : datasets;
+        const seriesTotals = datasets.map((ds) =>
+            (ds.values || []).reduce((acc, v) => acc + Number(v || 0), 0)
+        );
+        const totalEvents = activeDatasets.reduce(
+            (acc, ds) => acc + (ds.values || []).reduce((s, v) => s + Number(v || 0), 0),
+            0
+        );
+
+        let peakIdx = -1;
+        let peakVal = 0;
         let maxStack = 1;
         labels.forEach((_, idx) => {
-            const sum = datasets.reduce((acc, d) => acc + Number(d.values[idx] || 0), 0);
+            const sum = activeDatasets.reduce((acc, d) => acc + Number(d.values[idx] || 0), 0);
+            if (sum > peakVal) {
+                peakVal = sum;
+                peakIdx = idx;
+            }
             if (sum > maxStack) maxStack = sum;
         });
 
+        let topSeriesIdx = -1;
+        let topSeriesVal = 0;
+        seriesTotals.forEach((tot, i) => {
+            if (!hiddenSet.has(i) && tot > topSeriesVal) {
+                topSeriesVal = tot;
+                topSeriesIdx = i;
+            }
+        });
+
+        // Summary KPI strip above chart
+        const summary = el('div', { class: 'ts-summary-strip' });
+        const statTotal = el('div', { class: 'ts-stat' });
+        statTotal.appendChild(el('span', { class: 'ts-stat-label' }, 'Total'));
+        statTotal.appendChild(el('strong', { class: 'ts-stat-value' }, String(totalEvents)));
+        summary.appendChild(statTotal);
+
+        const statPeak = el('div', { class: 'ts-stat' });
+        statPeak.appendChild(el('span', { class: 'ts-stat-label' }, 'Peak'));
+        statPeak.appendChild(
+            el('strong', { class: 'ts-stat-value' }, peakIdx >= 0 ? `${labels[peakIdx]} (${peakVal})` : '—')
+        );
+        summary.appendChild(statPeak);
+
+        const statTop = el('div', { class: 'ts-stat' });
+        statTop.appendChild(el('span', { class: 'ts-stat-label' }, 'Top Type'));
+        const topValWrap = el('strong', { class: 'ts-stat-value ts-stat-value--dot' });
+        if (topSeriesIdx >= 0) {
+            const dot = el('span', { class: 'legend-swatch' });
+            dot.style.backgroundColor = PALETTE[topSeriesIdx % PALETTE.length];
+            topValWrap.appendChild(dot);
+            topValWrap.appendChild(document.createTextNode(datasets[topSeriesIdx].label));
+        } else {
+            topValWrap.textContent = 'None';
+        }
+        statTop.appendChild(topValWrap);
+        summary.appendChild(statTop);
+        stage.appendChild(summary);
+
+        // Size SVG to actual container width so fonts & bars stay crisp
+        const stageW = stage.clientWidth || 380;
+        const w = Math.max(300, Math.floor(stageW));
+        const h = 204;
+        const padL = 28;
+        const padR = 10;
+        const padT = 14;
+        const padB = 26;
+        const plotW = w - padL - padR;
+        const chartH = h - padT - padB;
+        const colW = plotW / Math.max(1, labels.length);
+        const barW = Math.max(6, Math.min(22, colW * 0.62));
+
+        // Clean integer Y-axis ticks (no duplicate 0, 1, 1 when maxStack === 1)
+        const rawTicks = maxStack <= 3
+            ? Array.from({ length: maxStack + 1 }, (_, i) => i)
+            : [0, Math.round(maxStack / 3), Math.round((maxStack * 2) / 3), maxStack];
+        const yTicks = [...new Set(rawTicks)];
+        const yMax = Math.max(1, yTicks[yTicks.length - 1]);
+
+        const wrap = el('div', { class: 'chart-canvas-wrap' });
         const svg = svgEl('svg', {
             viewBox: `0 0 ${w} ${h}`,
             width: '100%',
             height: h,
+            class: 'ts-svg',
             role: 'img',
             'aria-label': 'Stacked bar chart of failed logins and unauthorized attempts',
         });
 
-        // Horizontal gridlines (0, mid, max)
-        [0, 0.5, 1].forEach((ratio) => {
+        // Horizontal gridlines & integer Y labels
+        yTicks.forEach((tick) => {
+            const ratio = tick / yMax;
             const y = padT + chartH - (ratio * chartH);
             svg.appendChild(svgEl('line', {
-                x1: padL, y1: y, x2: w - 8, y2: y,
-                stroke: 'var(--border-color)', 'stroke-dasharray': ratio > 0 ? '3 3' : null,
+                x1: padL,
+                y1: y.toFixed(1),
+                x2: w - padR,
+                y2: y.toFixed(1),
+                stroke: 'var(--border-color)',
+                'stroke-width': tick === 0 ? '1.2' : '1',
+                'stroke-dasharray': tick > 0 ? '3 3' : null,
+                opacity: tick === 0 ? '0.9' : '0.65',
             }));
             const lbl = svgEl('text', {
-                x: padL - 6, y: y + 4, 'text-anchor': 'end',
-                fill: 'var(--text-muted)', 'font-size': '11',
+                x: padL - 6,
+                y: (y + 3.5).toFixed(1),
+                'text-anchor': 'end',
+                fill: 'var(--text-muted)',
+                'font-size': '10.5',
             });
-            lbl.textContent = String(Math.round(maxStack * ratio));
+            lbl.textContent = String(tick);
             svg.appendChild(lbl);
         });
 
-        const labelStep = Math.max(1, Math.ceil(labels.length / 8));
+        // Compute evenly spaced X-axis label indices without overlap
+        const maxLabels = Math.max(4, Math.floor(plotW / 46));
+        const labelStep = Math.max(1, Math.ceil(labels.length / maxLabels));
+
         labels.forEach((lbl, idx) => {
-            const x = padL + idx * colW + (colW - barW) / 2;
+            const colX = padL + idx * colW;
+            const barX = colX + (colW - barW) / 2;
+
+            // Hover highlight column (behind bar)
+            const hoverBg = svgEl('rect', {
+                x: colX.toFixed(1),
+                y: padT,
+                width: colW.toFixed(1),
+                height: chartH,
+                rx: 4,
+                class: 'ts-col-hover',
+            });
+            svg.appendChild(hoverBg);
+
             let yCursor = padT + chartH;
             const breakdown = [];
+            let bucketSum = 0;
 
+            const activeSegs = [];
             datasets.forEach((ds, dIdx) => {
+                if (hiddenSet.has(dIdx)) return;
                 const val = Number(ds.values[idx] || 0);
                 if (val <= 0) return;
-                const segH = Math.max(2, (val / maxStack) * chartH);
-                yCursor -= segH;
-                const rect = svgEl('rect', {
-                    x: x.toFixed(1),
-                    y: yCursor.toFixed(1),
-                    width: barW.toFixed(1),
-                    height: segH.toFixed(1),
-                    rx: 2,
-                    fill: PALETTE[dIdx % PALETTE.length],
-                });
-                svg.appendChild(rect);
-                breakdown.push(`${ds.label}: ${val}`);
+                bucketSum += val;
+                activeSegs.push({ dIdx, label: ds.label, val });
             });
 
-            if (breakdown.length) {
-                const hit = svgEl('rect', {
-                    x: (padL + idx * colW).toFixed(1),
-                    y: padT,
-                    width: colW.toFixed(1),
-                    height: chartH,
-                    fill: 'transparent',
+            const segRects = [];
+            if (activeSegs.length === 0) {
+                // Subtle baseline marker for empty buckets so timeline structure is clear
+                svg.appendChild(svgEl('rect', {
+                    x: barX.toFixed(1),
+                    y: (padT + chartH - 3).toFixed(1),
+                    width: barW.toFixed(1),
+                    height: 3,
+                    rx: 1.5,
+                    fill: 'var(--border-color)',
+                    opacity: '0.55',
+                }));
+            } else {
+                activeSegs.forEach((seg, sIdx) => {
+                    const isTop = sIdx === activeSegs.length - 1;
+                    const gap = sIdx > 0 ? 1.5 : 0;
+                    const segH = Math.max(4, (seg.val / yMax) * chartH - gap);
+                    yCursor -= (segH + gap);
+                    const rect = svgEl('rect', {
+                        x: barX.toFixed(1),
+                        y: Math.max(padT, yCursor).toFixed(1),
+                        width: barW.toFixed(1),
+                        height: segH.toFixed(1),
+                        rx: isTop ? 3 : 1.5,
+                        fill: PALETTE[seg.dIdx % PALETTE.length],
+                        class: 'ts-bar-seg',
+                    });
+                    rect.style.animationDelay = `${Math.min(idx * 22 + sIdx * 35, 340)}ms`;
+                    svg.appendChild(rect);
+                    segRects.push(rect);
+                    breakdown.push(`${seg.label}: ${seg.val}`);
                 });
-                svg.appendChild(hit);
-                attachTooltip(stage, hit, `${lbl} — ${breakdown.join(', ')}`);
             }
 
-            if (idx % labelStep === 0 || idx === labels.length - 1) {
+            // Full-column interactive hit target
+            const hit = svgEl('rect', {
+                x: colX.toFixed(1),
+                y: padT,
+                width: colW.toFixed(1),
+                height: chartH,
+                fill: 'transparent',
+                class: 'ts-col-hit',
+            });
+            const setHover = (on) => {
+                hoverBg.classList.toggle('is-hovered', on);
+                segRects.forEach((r) => r.classList.toggle('is-hovered', on));
+            };
+            hit.addEventListener('mouseenter', () => setHover(true));
+            hit.addEventListener('mouseleave', () => setHover(false));
+            hit.addEventListener('focus', () => setHover(true));
+            hit.addEventListener('blur', () => setHover(false));
+            svg.appendChild(hit);
+
+            const tipText = breakdown.length
+                ? `${lbl} — Total: ${bucketSum} (${breakdown.join(', ')})`
+                : `${lbl} — 0 events`;
+            attachTooltip(stage, hit, tipText);
+
+            const isLast = idx === labels.length - 1;
+            const nearLast = !isLast && (labels.length - 1 - idx) < Math.ceil(labelStep * 0.55);
+            if ((idx % labelStep === 0 && !nearLast) || isLast) {
                 const t = svgEl('text', {
-                    x: (x + barW / 2).toFixed(1),
+                    x: (barX + barW / 2).toFixed(1),
                     y: h - 6,
-                    'text-anchor': 'middle',
+                    'text-anchor': isLast ? 'end' : (idx === 0 ? 'start' : 'middle'),
                     fill: 'var(--text-muted)',
-                    'font-size': '11',
+                    'font-size': '10.5',
                 });
                 t.textContent = lbl;
                 svg.appendChild(t);
@@ -287,13 +423,34 @@
         wrap.appendChild(svg);
         stage.appendChild(wrap);
 
-        const legend = el('div', { class: 'chart-legend' });
+        // Interactive legend with per-series counts
+        const legend = el('div', { class: 'chart-legend chart-legend--interactive' });
         datasets.forEach((ds, dIdx) => {
-            const item = el('span', { class: 'legend-item' });
+            const count = seriesTotals[dIdx] || 0;
+            const isHidden = hiddenSet.has(dIdx);
+            const item = el('button', {
+                type: 'button',
+                class: `legend-item legend-item--btn${count > 0 ? ' is-nonzero' : ' is-zero'}${isHidden ? ' is-muted' : ''}`,
+                'aria-pressed': isHidden ? 'false' : 'true',
+                title: isHidden ? `Show ${ds.label}` : `Hide ${ds.label}`,
+            });
             const sw = el('span', { class: 'legend-swatch' });
             sw.style.backgroundColor = PALETTE[dIdx % PALETTE.length];
             item.appendChild(sw);
             item.appendChild(document.createTextNode(ds.label));
+            item.appendChild(el('span', { class: 'legend-count' }, String(count)));
+
+            item.addEventListener('click', () => {
+                const next = new Set(hiddenSet);
+                if (next.has(dIdx)) {
+                    next.delete(dIdx);
+                } else if (next.size < datasets.length - 1) {
+                    next.add(dIdx);
+                } else {
+                    next.clear();
+                }
+                renderTimeseriesChart(ts, next);
+            });
             legend.appendChild(item);
         });
         stage.appendChild(legend);
@@ -585,6 +742,16 @@
                 const hidden = tbl.classList.toggle('is-hidden');
                 btn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
             });
+        });
+
+        let resizeTimer = null;
+        window.addEventListener('resize', () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(() => {
+                if (state.chartsCache && state.chartsCache.security_timeseries) {
+                    renderTimeseriesChart(state.chartsCache.security_timeseries);
+                }
+            }, 150);
         });
     }
 
