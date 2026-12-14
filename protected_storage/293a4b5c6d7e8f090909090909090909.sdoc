@@ -1,0 +1,10 @@
+RESTRICTED - SECURITY OPERATIONS
+Title: Zero-Trust Penetration Test Findings (2026)
+Document Code: DOC-2026-0008 | Classification: RESTRICTED (IT) | Version: v1.0
+====================================================================
+
+FINDING-01 (High - Resolved): Added strict CSP & removed inline handlers.
+FINDING-02 (Medium - Resolved): Enabled session_regenerate_id on login.
+FINDING-03 (Low - Verified): Enforced finfo_file MIME validation on upload.
+NOTE: To simulate a tamper incident during IAS 1 defense, append text
+to a test file in protected_storage/ and run Verify Integrity.

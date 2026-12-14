@@ -1,0 +1,35 @@
+# =============================================================================
+# SecureDocs - Application Root Hardening
+# =============================================================================
+
+# Disable directory browsing
+Options -Indexes -MultiViews
+
+# Prevent access to dotfiles (.htaccess, .env, .git, etc.) and SQL/backup files
+<FilesMatch "(^\.|\.(sql|log|bak|ini|sh|md|env|dist|sdoc)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Restrict HTTP methods to GET, POST, HEAD
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_METHOD} !^(GET|POST|HEAD)$ [NC]
+    RewriteRule ^ - [F,L]
+
+    # Extra guard: block direct URLs targeting protected_storage
+    RewriteRule ^protected_storage(/.*)?$ - [F,L]
+</IfModule>
+
+# Fallback Security Headers (PHP security_headers.php also enforces these)
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always unset X-Powered-By
+</IfModule>

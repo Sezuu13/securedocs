@@ -1,0 +1,146 @@
+<?php
+/**
+ * SecureDocs - Table Display, Pagination, Filter Presets & Cell Formatting Settings
+ */
+
+declare(strict_types=1);
+
+if (!defined('SECUREDOCS_LOADED')) {
+    http_response_code(403);
+    exit('Direct access prohibited.');
+}
+
+// Pagination and table row limits
+define('TABLE_AUDIT_PER_PAGE', 25);
+define('TABLE_DASHBOARD_LOGS_LIMIT', 7);
+define('TABLE_DASHBOARD_DOCS_LIMIT', 6);
+define('TABLE_DEPT_ACTIVITY_LIMIT', 100);
+define('TABLE_REPORT_INCIDENTS_LIMIT', 50);
+define('TABLE_FAILED_LOGINS_LIMIT', 12);
+
+// Standardized filter options for audit & incident tables
+define('TABLE_AUDIT_SEVERITIES', ['INFO', 'WARNING', 'CRITICAL']);
+
+define('TABLE_AUDIT_ACTION_TYPES', [
+    'LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED',
+    'LOGOUT', 'SESSION_TIMEOUT', 'PASSWORD_CHANGE',
+    'USER_CREATED', 'USER_UPDATED', 'USER_STATUS_CHANGED', 'ROLE_CHANGED',
+    'DOC_UPLOAD', 'DOC_UPLOAD_REJECTED', 'DOC_VIEW', 'DOC_DOWNLOAD',
+    'DOC_UPDATE', 'DOC_VERSION_UPLOAD', 'DOC_ARCHIVE', 'DOC_RESTORE', 'DOC_DELETE',
+    'PERMISSION_GRANTED', 'PERMISSION_REVOKED',
+    'INTEGRITY_CHECK_PASS', 'INTEGRITY_TAMPER_DETECTED',
+    'UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT',
+    'REPORT_EXPORTED',
+]);
+
+define('TABLE_AUDIT_PRESETS', [
+    'all'          => 'All Events',
+    'unauthorized' => 'Unauthorized & Rejected',
+    'integrity'    => 'SHA-256 Integrity',
+    'auth'         => 'Auth & Lockouts',
+    'documents'    => 'Document Activity',
+]);
+
+/**
+ * Returns document vault status filter options available to the current role.
+ *
+ * @return string[]
+ */
+function table_vault_allowed_statuses(string $role): array
+{
+    return in_array($role, ['System Administrator', 'Auditor'], true)
+        ? ['Active', 'Archived', 'Deleted', 'All']
+        : ['Active', 'Archived', 'All'];
+}
+
+/**
+ * Prevents CSV / Spreadsheet formula injection when exporting reports.
+ */
+function csv_safe_cell(mixed $value): string
+{
+    $str = (string) ($value ?? '');
+    if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str) === 1) {
+        return "'" . $str;
+    }
+    return $str;
+}
+
+/**
+ * Formats byte count into a human-readable table cell string.
+ */
+function format_bytes(int $bytes): string
+{
+    if ($bytes < 1024) {
+        return $bytes . ' B';
+    }
+    if ($bytes < 1048576) {
+        return number_format($bytes / 1024, 1) . ' KB';
+    }
+    return number_format($bytes / 1048576, 2) . ' MB';
+}
+
+/**
+ * Formats a MySQL DATETIME string cleanly for table cells.
+ */
+function format_datetime(?string $dt): string
+{
+    if ($dt === null || $dt === '') {
+        return '—';
+    }
+    $ts = strtotime($dt);
+    return $ts !== false ? date('M d, Y h:i A', $ts) : $dt;
+}
+
+/**
+ * Returns CSS badge class for document classification.
+ */
+function classification_badge_class(string $classification): string
+{
+    return match ($classification) {
+        'Public'       => 'badge-public',
+        'Internal'     => 'badge-internal',
+        'Confidential' => 'badge-confidential',
+        'Restricted'   => 'badge-restricted',
+        default        => 'badge-neutral',
+    };
+}
+
+/**
+ * Returns CSS badge class for SHA-256 integrity status.
+ */
+function integrity_badge_class(string $status): string
+{
+    return match ($status) {
+        'Verified'    => 'badge-verified',
+        'Compromised' => 'badge-compromised',
+        default       => 'badge-neutral',
+    };
+}
+
+/**
+ * Returns CSS badge class for audit severity.
+ */
+function severity_badge_class(string $severity): string
+{
+    return match ($severity) {
+        'INFO'     => 'badge-internal',
+        'WARNING'  => 'badge-confidential',
+        'CRITICAL' => 'badge-compromised',
+        default    => 'badge-neutral',
+    };
+}
+
+/**
+ * Returns CSS badge class for account/document status.
+ */
+function status_badge_class(string $status): string
+{
+    return match ($status) {
+        'Active'   => 'badge-public',
+        'Archived' => 'badge-neutral',
+        'Inactive' => 'badge-neutral',
+        'Locked'   => 'badge-compromised',
+        'Deleted'  => 'badge-restricted',
+        default    => 'badge-neutral',
+    };
+}
