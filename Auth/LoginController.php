@@ -52,86 +52,68 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign in — <?= e(APP_NAME) ?></title>
-    <link rel="stylesheet" href="<?= e(app_url('assets/css/login.css')) ?>">
+    <title>Sign In — <?= e(APP_NAME) ?></title>
+    <script src="<?= e(app_url('assets/js/theme-init.js')) ?>"></script>
+    <link rel="stylesheet" href="<?= e(app_url('assets/css/style.css')) ?>">
 </head>
-<body class="login-page">
-<div class="login-layout">
-    <header class="brand-top">
-        <p class="brand-wordmark"><?= e(APP_NAME) ?></p>
-    </header>
+<body class="auth-body">
+<main class="auth-wrapper">
+    <section class="auth-aside" aria-hidden="true">
+        <div class="auth-ambient-glow auth-glow-1"></div>
+        <div class="auth-ambient-glow auth-glow-2"></div>
+        <div class="auth-grid-overlay"></div>
+    </section>
 
-    <main class="form-area">
-        <div class="form-container">
-            <h1 class="login-heading">Sign in</h1>
-            <p class="login-subtitle">Use your work account.</p>
+    <section class="auth-panel">
+        <h2>Sign In</h2>
+        <p class="text-muted mb-3">Enter your credentials to access SecureDocs.</p>
 
-            <?php if ($notice !== ''): ?>
-                <div class="banner banner--status" role="status">
-                    <?= e($notice) ?>
-                </div>
-            <?php endif; ?>
+        <?php if ($notice !== ''): ?>
+            <div class="alert alert-info" role="status">
+                <span><?= e($notice) ?></span>
+            </div>
+        <?php endif; ?>
 
-            <?php if ($error !== ''): ?>
-                <div class="banner banner--error" role="alert">
-                    <?= e($error) ?>
-                </div>
-            <?php endif; ?>
+        <?php if ($error !== ''): ?>
+            <div class="alert alert-error" role="alert">
+                <span><?= e($error) ?></span>
+            </div>
+        <?php endif; ?>
 
-            <form id="loginForm" class="login-form" method="post" action="<?= e(app_url('login.php')) ?>" novalidate>
-                <?= csrf_field() ?>
+        <form method="post" action="<?= e(app_url('login.php')) ?>" autocomplete="off" novalidate>
+            <?= csrf_field() ?>
 
-                <div class="field">
-                    <label class="field-label" for="username">Username</label>
-                    <input type="text"
-                           id="username"
-                           name="username"
-                           class="field-input"
-                           value="<?= e($enteredUsername) ?>"
-                           autocomplete="username"
-                           maxlength="100"
-                           required
-                           autofocus
-                           aria-describedby="usernameError">
-                    <p id="usernameError" class="field-error" role="alert" hidden></p>
-                </div>
+            <div class="form-group">
+                <label class="form-label" for="username">Username</label>
+                <input type="text"
+                       id="username"
+                       name="username"
+                       class="form-control"
+                       value="<?= e($enteredUsername) ?>"
+                       maxlength="100"
+                       required
+                       autofocus
+                       placeholder="Enter your username">
+            </div>
 
-                <div class="field">
-                    <label class="field-label" for="password">Password</label>
-                    <div class="input-wrap">
-                        <input type="password"
-                               id="password"
-                               name="password"
-                               class="field-input field-input--password"
-                               autocomplete="current-password"
-                               maxlength="255"
-                               required
-                               aria-describedby="passwordError capsLockWarning">
-                        <button type="button"
-                                id="togglePassword"
-                                class="password-toggle"
-                                aria-pressed="false"
-                                aria-controls="password"
-                                aria-label="Show password">Show</button>
-                    </div>
-                    <p id="capsLockWarning" class="field-hint" role="status" aria-live="polite" hidden>Caps Lock is on.</p>
-                    <p id="passwordError" class="field-error" role="alert" hidden></p>
-                </div>
+            <div class="form-group">
+                <label class="form-label" for="password">Password</label>
+                <input type="password"
+                       id="password"
+                       name="password"
+                       class="form-control"
+                       maxlength="255"
+                       required
+                       placeholder="Enter your password">
+            </div>
 
-                <button type="submit" id="submitBtn" class="submit-btn">
-                    <span class="submit-spinner" aria-hidden="true"></span>
-                    <span id="submitLabel">Sign in</span>
-                </button>
-            </form>
-
-            <p class="login-help">Trouble signing in? Contact your administrator.</p>
-        </div>
-    </main>
-
-    <footer class="brand-bottom">
-        <p class="logging-notice">Activity on this system is logged.</p>
-    </footer>
-</div>
-<script src="<?= e(app_url('assets/js/login.js')) ?>" defer></script>
+            <button type="submit" class="btn btn-primary btn-full">
+                <?= svg_icon('lock', 'icon-xs') ?>
+                <span>Sign In</span>
+            </button>
+        </form>
+    </section>
+</main>
+<script src="<?= e(app_url('assets/js/validation.js')) ?>" defer></script>
 </body>
 </html>

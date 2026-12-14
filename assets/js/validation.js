@@ -541,7 +541,7 @@
         function saveList(list) {
             try {
                 window.localStorage.setItem(storageKey, JSON.stringify(list));
-            } catch (_e) {}
+            } catch (_e) { }
         }
         function render() {
             const list = loadList();
@@ -702,14 +702,14 @@
                 'X-CSRF-Token': csrfMeta.getAttribute('content') || '',
             },
             body: JSON.stringify({ theme }),
-        }).catch(() => {});
+        }).catch(() => { });
     }
 
     function initThemeToggle() {
         let saved = null;
         try {
             saved = window.localStorage.getItem('securedocs_theme');
-        } catch (_e) {}
+        } catch (_e) { }
         const serverAttr = document.documentElement.getAttribute('data-theme');
         const preferred = saved || ((serverAttr === 'dark' || serverAttr === 'light') ? serverAttr : null)
             || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -723,7 +723,7 @@
                 applyTheme(next);
                 try {
                     window.localStorage.setItem('securedocs_theme', next);
-                } catch (_e) {}
+                } catch (_e) { }
                 persistThemeServerSide(next);
             });
         }
@@ -791,7 +791,7 @@
                                 msgEl.className = 'form-hint text-danger';
                             }
                         })
-                        .catch(() => {});
+                        .catch(() => { });
                 }, 320);
             });
         });

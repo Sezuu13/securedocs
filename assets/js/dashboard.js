@@ -960,9 +960,30 @@
         }, 1000);
     }
 
+    function initGovernanceTabs() {
+        const tabs = root.querySelectorAll('[data-gov-tab]');
+        const panels = root.querySelectorAll('[data-gov-panel]');
+        if (!tabs.length || !panels.length) return;
+
+        tabs.forEach((tab) => {
+            tab.addEventListener('click', () => {
+                const target = tab.getAttribute('data-gov-tab');
+                tabs.forEach((t) => {
+                    const active = t === tab;
+                    t.classList.toggle('is-active', active);
+                    t.setAttribute('aria-selected', active ? 'true' : 'false');
+                });
+                panels.forEach((p) => {
+                    p.classList.toggle('is-hidden', p.getAttribute('data-gov-panel') !== target);
+                });
+            });
+        });
+    }
+
     initLazyCharts();
     initEventsFeed();
     initDocumentsTable();
     initActions();
     initAccountSessionCountdown();
+    initGovernanceTabs();
 })();

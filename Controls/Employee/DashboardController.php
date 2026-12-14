@@ -81,162 +81,220 @@ include APP_ROOT . '/includes/header.php';
      data-actions-url="<?= e(app_url('api/dashboard/actions.php')) ?>"
      data-role-key="<?= e($scope['role_key']) ?>">
 
-    <!-- Role Scope & Action Bar -->
-    <section class="scope-bar" aria-label="Dashboard Scope and Quick Actions">
-        <div class="scope-bar-info">
-            <span class="scope-pill">
-                <?= svg_icon('shield', 'icon-xs') ?>
-                <span>Scope: <strong><?= e($scope['scope_label']) ?></strong></span>
-            </span>
-            <span class="scope-detail"><?= e($scope['scope_detail']) ?></span>
+    <!-- A. Overview Container Card (Image 2 Top Section) -->
+    <section class="card overview-panel" aria-label="Security Posture Overview">
+        <div class="overview-panel-head">
+            <div>
+                <h2 class="overview-panel-title">Security Posture Overview</h2>
+                <p class="overview-panel-subtitle"><?= e($scope['scope_detail']) ?></p>
+            </div>
+            <div class="overview-panel-actions">
+                <span class="overview-scope-badge">
+                    <?= svg_icon('shield', 'icon-xs') ?>
+                    <span><?= e($scope['scope_label']) ?></span>
+                </span>
+                <?php if (in_array($currentUser['role'], ['System Administrator', 'Department Manager', 'Document Officer'], true)): ?>
+                    <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="btn btn-secondary btn-sm">
+                        <?= svg_icon('check', 'icon-xs') ?>
+                        <span>Verify Integrity</span>
+                    </a>
+                <?php endif; ?>
+                <a href="<?= e($scope['full_audit_url']) ?>" class="btn btn-secondary btn-sm">
+                    <?= svg_icon('activity', 'icon-xs') ?>
+                    <span><?= e($scope['full_audit_label']) ?></span>
+                </a>
+            </div>
         </div>
-        <div class="scope-bar-actions">
-            <?php if (in_array($currentUser['role'], ['System Administrator', 'Department Manager', 'Document Officer'], true)): ?>
-                <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="btn btn-secondary btn-sm">
-                    <?= svg_icon('check', 'icon-xs') ?>
-                    <span>Verify Integrity</span>
-                </a>
-            <?php endif; ?>
-            <?php if ($currentUser['role'] !== 'Auditor'): ?>
-                <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn btn-primary btn-sm">
-                    <?= svg_icon('upload', 'icon-xs') ?>
-                    <span>Upload Document</span>
-                </a>
-            <?php endif; ?>
-            <a href="<?= e($scope['full_audit_url']) ?>" class="btn btn-secondary btn-sm">
-                <?= svg_icon('activity', 'icon-xs') ?>
-                <span><?= e($scope['full_audit_label']) ?></span>
+
+        <?php if ($compromisedCount > 0): ?>
+        <div class="callout callout-danger overview-callout" role="alert">
+            <div class="callout-content">
+                <?= svg_icon('alert', 'icon-md') ?>
+                <div>
+                    <strong>Active Integrity Alert:</strong>
+                    <?= e($compromisedCount) ?> document(s) in your scope failed SHA-256 verification and are flagged as <strong>COMPROMISED</strong>.
+                </div>
+            </div>
+            <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>" class="btn btn-danger btn-sm">
+                Investigate Now <?= svg_icon('arrow_right', 'icon-xs') ?>
+            </a>
+        </div>
+        <?php endif; ?>
+
+        <!-- 3x2 Metric Cards Grid -->
+        <div class="kpi-grid" aria-label="Key Security Indicators">
+            <?php
+            $kpiAccents = ['rose', 'blue', 'emerald', 'purple', 'amber', 'orange'];
+            foreach ($kpis as $idx => $kpi):
+                $sev = (string) $kpi['severity'];
+                $prio = (string) $kpi['priority'];
+                $delta = $kpi['delta'];
+                $accent = $kpiAccents[$idx % count($kpiAccents)];
+
+                // Compute progress bar percentage cleanly from KPI display/severity
+                $progressPct = 100;
+                if (preg_match('/^(\d+)\s*\/\s*(\d+)$/', (string) $kpi['display'], $m)) {
+                    $num = (int) $m[1];
+                    $den = max(1, (int) $m[2]);
+                    $progressPct = (int) round(($num / $den) * 100);
+                } elseif ((int) $kpi['value'] === 0 && $sev === 'healthy') {
+                    $progressPct = 100;
+                } elseif ($sev === 'critical') {
+                    $progressPct = 85;
+                } elseif ($sev === 'warning') {
+                    $progressPct = 55;
+                } else {
+                    $progressPct = 72;
+                }
+            ?>
+            <a href="<?= e($kpi['href']) ?>"
+               class="kpi-card kpi-card--<?= e($sev) ?> kpi-card--accent-<?= e($accent) ?> kpi-card--priority-<?= e($prio) ?>"
+               aria-label="<?= e($kpi['label'] . ': ' . $kpi['display'] . ', ' . $kpi['status_text'] . '. ' . $kpi['cta_hint']) ?>">
+                <div class="kpi-head">
+                    <span class="kpi-pill kpi-pill--<?= e($accent) ?>"><?= e($kpi['label']) ?></span>
+                    <span class="kpi-status-text kpi-status-text--<?= e($sev) ?>">
+                        <?= e($kpi['status_text']) ?>
+                    </span>
+                </div>
+
+                <div class="kpi-body">
+                    <div class="kpi-value-wrap">
+                        <span class="kpi-value"><?= e($kpi['display']) ?></span>
+                        <span class="kpi-scope-tag"><?= e($kpi['scope_label']) ?></span>
+                    </div>
+                </div>
+
+                <div class="kpi-progress" aria-hidden="true">
+                    <div class="kpi-progress-bar kpi-progress-bar--<?= e($accent) ?>" style="width: <?= e($progressPct) ?>%"></div>
+                </div>
+
+                <div class="kpi-foot">
+                    <span class="kpi-delta kpi-delta--<?= e($delta['direction']) ?>"><?= e($delta['text']) ?></span>
+                    <span class="kpi-note"><?= e($kpi['sub_note']) ?></span>
+                </div>
+            </a>
+            <?php endforeach; ?>
+
+            <!-- 6th Card: Active Sessions & MFA Posture (completes symmetric 3x2 grid) -->
+            <?php
+            $activeSessCount = count($accountSec['active_sessions']);
+            $mfaOk = !empty($accountSec['mfa_enabled']);
+            $sessProgress = $mfaOk ? 100 : 50;
+            ?>
+            <a href="<?= e(app_url('profile.php')) ?>"
+               class="kpi-card kpi-card--<?= $mfaOk ? 'healthy' : 'warning' ?> kpi-card--accent-orange"
+               aria-label="Active Sessions and Account Posture">
+                <div class="kpi-head">
+                    <span class="kpi-pill kpi-pill--orange">Account &amp; Sessions</span>
+                    <span class="kpi-status-text kpi-status-text--<?= $mfaOk ? 'healthy' : 'warning' ?>">
+                        <?= $mfaOk ? 'MFA Active' : 'MFA Off' ?>
+                    </span>
+                </div>
+
+                <div class="kpi-body">
+                    <div class="kpi-value-wrap">
+                        <span class="kpi-value"><?= e($activeSessCount) ?></span>
+                        <span class="kpi-scope-tag">Active session<?= $activeSessCount === 1 ? '' : 's' ?></span>
+                    </div>
+                </div>
+
+                <div class="kpi-progress" aria-hidden="true">
+                    <div class="kpi-progress-bar kpi-progress-bar--orange" style="width: <?= e($sessProgress) ?>%"></div>
+                </div>
+
+                <div class="kpi-foot">
+                    <span class="kpi-delta kpi-delta--flat"><?= e($accountSec['device_label']) ?></span>
+                    <span class="kpi-note">Last login <?= e($accountSec['last_login_rel']) ?></span>
+                </div>
             </a>
         </div>
     </section>
 
-    <?php if ($compromisedCount > 0): ?>
-    <div class="callout callout-danger" role="alert">
-        <div class="callout-content">
-            <?= svg_icon('alert', 'icon-md') ?>
-            <div>
-                <strong>Active Integrity Alert:</strong>
-                <?= e($compromisedCount) ?> document(s) in your scope failed SHA-256 verification and are flagged as <strong>COMPROMISED</strong>.
-            </div>
-        </div>
-        <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>" class="btn btn-danger btn-sm">
-            Investigate Now <?= svg_icon('arrow_right', 'icon-xs') ?>
-        </a>
-    </div>
-    <?php endif; ?>
-
-    <!-- A. Priority-Ordered KPI Row -->
-    <section class="kpi-grid" aria-label="Key Security Indicators">
-        <?php foreach ($kpis as $kpi):
-            $sev = (string) $kpi['severity'];
-            $prio = (string) $kpi['priority'];
-            $delta = $kpi['delta'];
-        ?>
-        <a href="<?= e($kpi['href']) ?>"
-           class="kpi-card kpi-card--<?= e($sev) ?> kpi-card--priority-<?= e($prio) ?>"
-           aria-label="<?= e($kpi['label'] . ': ' . $kpi['display'] . ', ' . $kpi['status_text'] . '. ' . $kpi['cta_hint']) ?>">
-            <div class="kpi-head">
-                <span class="kpi-label"><?= e($kpi['label']) ?></span>
-                <span class="kpi-status kpi-status--<?= e($sev) ?>">
-                    <?= svg_icon((string) $kpi['status_icon'], 'icon-xs') ?>
-                    <span><?= e($kpi['status_text']) ?></span>
-                </span>
-            </div>
-
-            <div class="kpi-body">
-                <div class="kpi-value-wrap">
-                    <span class="kpi-value"><?= e($kpi['display']) ?></span>
-                    <span class="kpi-scope-tag"><?= e($kpi['scope_label']) ?></span>
+    <!-- B. 3-Column Bento Row (Image 2 Bottom Section: Activity | Trend Chart | Events Feed) -->
+    <section class="bento-grid" aria-label="Operational Activity, Telemetry Trend, and Security Events">
+        <!-- Bento Column 1: Governance & Operational Activity -->
+        <article class="card bento-card bento-activity">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Governance &amp; Activity</h2>
+                    <p class="card-subtitle">Access requests, reviews &amp; compliance</p>
                 </div>
-                <?= render_kpi_sparkline($kpi['sparkline'], $sev) ?>
             </div>
 
-            <div class="kpi-foot">
-                <span class="kpi-delta kpi-delta--<?= e($delta['direction']) ?>">
-                    <?= e($delta['text']) ?>
-                </span>
-                <span class="kpi-note"><?= e($kpi['sub_note']) ?></span>
-            </div>
-        </a>
-        <?php endforeach; ?>
-    </section>
+            <?php
+            $reqCount = !empty($governance['enabled']) ? count($governance['pending_access_requests']) : 0;
+            $revCount = !empty($governance['enabled']) ? count($governance['overdue_reviews']) : 0;
+            $lockCount = (!empty($governance['enabled']) && !empty($governance['is_admin'])) ? count($governance['locked_accounts']) : 0;
+            ?>
 
-    <!-- C. Admin & Department Head Governance Queues -->
-    <?php if (!empty($governance['enabled'])): ?>
-    <section class="governance-section" aria-label="Governance and Action Queues">
-        <div class="governance-grid <?= !empty($governance['is_admin']) ? 'governance-grid--admin' : 'governance-grid--dept' ?>">
-            <!-- Pending Access Requests -->
-            <article class="card gov-card">
-                <div class="card-header">
+            <div class="bento-tabs" role="tablist" aria-label="Governance Queues">
+                <button type="button" class="bento-tab is-active" role="tab" aria-selected="true" data-gov-tab="requests">
+                    Requests <span class="bento-tab-count"><?= e($reqCount) ?></span>
+                </button>
+                <button type="button" class="bento-tab" role="tab" aria-selected="false" data-gov-tab="reviews">
+                    Reviews <span class="bento-tab-count"><?= e($revCount) ?></span>
+                </button>
+                <?php if (!empty($governance['is_admin'])): ?>
+                <button type="button" class="bento-tab" role="tab" aria-selected="false" data-gov-tab="lockouts">
+                    Locked <span class="bento-tab-count"><?= e($lockCount) ?></span>
+                </button>
+                <?php endif; ?>
+            </div>
+
+            <!-- Tab Panel: Pending Access Requests -->
+            <div class="bento-tab-panel" data-gov-panel="requests">
+                <div class="bento-highlight-box">
                     <div>
-                        <h2 class="card-title">Pending Access Requests</h2>
-                        <p class="card-subtitle">Approve or deny explicit document clearance requests.</p>
+                        <span class="bento-highlight-label">Pending Access Requests</span>
+                        <div class="bento-highlight-val"><?= e($reqCount) ?></div>
+                        <span class="bento-highlight-sub">Clearance approvals in queue</span>
                     </div>
-                    <span class="badge <?= count($governance['pending_access_requests']) > 0 ? 'badge-warning' : 'badge-verified' ?>">
-                        <?= e(count($governance['pending_access_requests'])) ?> pending
-                    </span>
+                    <a href="<?= e(app_url('documents/index.php')) ?>" class="btn-bento-action">
+                        <?= svg_icon('shield', 'icon-xs') ?>
+                        <span>Review ACLs</span>
+                    </a>
                 </div>
-                <?php if (empty($governance['pending_access_requests'])): ?>
-                    <div class="empty-panel">
-                        <?= svg_icon('check', 'icon-md') ?>
-                        <p>No pending access requests in your queue.</p>
-                        <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Review Vault ACLs</a>
-                    </div>
-                <?php else: ?>
-                    <ul class="queue-list" id="accessRequestsList">
-                        <?php foreach ($governance['pending_access_requests'] as $req): ?>
+
+                <?php if (!empty($governance['enabled']) && !empty($governance['pending_access_requests'])): ?>
+                    <ul class="queue-list queue-list--compact" id="accessRequestsList">
+                        <?php foreach (array_slice($governance['pending_access_requests'], 0, 3) as $req): ?>
                         <li class="queue-item" data-request-id="<?= e($req['request_id']) ?>">
                             <div class="queue-item-main">
                                 <div class="queue-item-title">
                                     <span class="mono"><?= e($req['document_code']) ?></span>
                                     <span class="badge <?= e(classification_badge_class($req['classification'])) ?>"><?= e($req['classification']) ?></span>
-                                    <?php if ($req['requested_download']): ?>
-                                        <span class="badge badge-info">Download</span>
-                                    <?php endif; ?>
                                 </div>
                                 <div class="queue-item-sub">
                                     <strong><?= e($req['requester_display']) ?></strong> &middot; <?= e($req['created_rel']) ?>
                                 </div>
-                                <p class="queue-item-note"><?= e($req['justification']) ?></p>
                             </div>
                             <div class="queue-item-actions">
-                                <button type="button"
-                                        class="btn btn-primary btn-sm"
-                                        data-gov-action="resolve_access_request"
-                                        data-request-id="<?= e($req['request_id']) ?>"
-                                        data-decision="Approved">Approve</button>
-                                <button type="button"
-                                        class="btn btn-secondary btn-sm"
-                                        data-gov-action="resolve_access_request"
-                                        data-request-id="<?= e($req['request_id']) ?>"
-                                        data-decision="Denied">Deny</button>
+                                <button type="button" class="btn btn-primary btn-sm" data-gov-action="resolve_access_request" data-request-id="<?= e($req['request_id']) ?>" data-decision="Approved">Approve</button>
+                                <button type="button" class="btn btn-secondary btn-sm" data-gov-action="resolve_access_request" data-request-id="<?= e($req['request_id']) ?>" data-decision="Denied">Deny</button>
                             </div>
                         </li>
                         <?php endforeach; ?>
                     </ul>
                 <?php endif; ?>
-            </article>
+            </div>
 
-            <!-- Overdue / Expiring Document Reviews -->
-            <article class="card gov-card">
-                <div class="card-header">
+            <!-- Tab Panel: Expiring & Overdue Reviews -->
+            <div class="bento-tab-panel is-hidden" data-gov-panel="reviews">
+                <div class="bento-highlight-box">
                     <div>
-                        <h2 class="card-title">Expiring &amp; Overdue Reviews</h2>
-                        <p class="card-subtitle">Documents due for periodic classification review within 14 days.</p>
+                        <span class="bento-highlight-label">Expiring &amp; Overdue Reviews</span>
+                        <div class="bento-highlight-val"><?= e($revCount) ?></div>
+                        <span class="bento-highlight-sub">Due within 14 days</span>
                     </div>
-                    <span class="badge <?= count($governance['overdue_reviews']) > 0 ? 'badge-warning' : 'badge-verified' ?>">
-                        <?= e(count($governance['overdue_reviews'])) ?> due
-                    </span>
+                    <a href="<?= e(app_url('documents/index.php')) ?>" class="btn-bento-action">
+                        <?= svg_icon('file', 'icon-xs') ?>
+                        <span>Browse Vault</span>
+                    </a>
                 </div>
-                <?php if (empty($governance['overdue_reviews'])): ?>
-                    <div class="empty-panel">
-                        <?= svg_icon('check', 'icon-md') ?>
-                        <p>All active documents are within their review schedule.</p>
-                        <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Browse Vault</a>
-                    </div>
-                <?php else: ?>
-                    <ul class="queue-list">
-                        <?php foreach ($governance['overdue_reviews'] as $rev): ?>
+
+                <?php if (!empty($governance['enabled']) && !empty($governance['overdue_reviews'])): ?>
+                    <ul class="queue-list queue-list--compact">
+                        <?php foreach (array_slice($governance['overdue_reviews'], 0, 3) as $rev): ?>
                         <li class="queue-item">
                             <div class="queue-item-main">
                                 <div class="queue-item-title">
@@ -246,9 +304,7 @@ include APP_ROOT . '/includes/header.php';
                                     </span>
                                 </div>
                                 <div class="queue-item-sub">
-                                    <span class="mono"><?= e($rev['document_code']) ?></span> &middot;
-                                    Owner: <?= e($rev['owner_name']) ?> &middot;
-                                    Due <?= e($rev['due_rel']) ?>
+                                    <span class="mono"><?= e($rev['document_code']) ?></span> &middot; Due <?= e($rev['due_rel']) ?>
                                 </div>
                             </div>
                             <div class="queue-item-actions">
@@ -258,123 +314,163 @@ include APP_ROOT . '/includes/header.php';
                         <?php endforeach; ?>
                     </ul>
                 <?php endif; ?>
-            </article>
+            </div>
 
             <?php if (!empty($governance['is_admin'])): ?>
-            <!-- Locked Accounts (Admin Only) -->
-            <article class="card gov-card">
-                <div class="card-header">
+            <!-- Tab Panel: Locked Accounts -->
+            <div class="bento-tab-panel is-hidden" data-gov-panel="lockouts">
+                <div class="bento-highlight-box">
                     <div>
-                        <h2 class="card-title">Locked Accounts</h2>
-                        <p class="card-subtitle">Accounts locked after repeated authentication failures.</p>
+                        <span class="bento-highlight-label">Locked Accounts</span>
+                        <div class="bento-highlight-val"><?= e($lockCount) ?></div>
+                        <span class="bento-highlight-sub">Repeated auth failures</span>
                     </div>
-                    <span class="badge <?= count($governance['locked_accounts']) > 0 ? 'badge-compromised' : 'badge-verified' ?>">
-                        <?= e(count($governance['locked_accounts'])) ?> locked
-                    </span>
+                    <a href="<?= e(app_url('admin/users.php')) ?>" class="btn-bento-action">
+                        <?= svg_icon('users', 'icon-xs') ?>
+                        <span>Manage Users</span>
+                    </a>
                 </div>
-                <?php if (empty($governance['locked_accounts'])): ?>
-                    <div class="empty-panel">
-                        <?= svg_icon('check', 'icon-md') ?>
-                        <p>Zero locked user accounts across all departments.</p>
-                        <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-secondary btn-sm">Manage Users</a>
-                    </div>
-                <?php else: ?>
-                    <ul class="queue-list" id="lockedAccountsList">
-                        <?php foreach ($governance['locked_accounts'] as $lu): ?>
+
+                <?php if (!empty($governance['locked_accounts'])): ?>
+                    <ul class="queue-list queue-list--compact" id="lockedAccountsList">
+                        <?php foreach (array_slice($governance['locked_accounts'], 0, 3) as $lu): ?>
                         <li class="queue-item" data-user-id="<?= e($lu['user_id']) ?>">
                             <div class="queue-item-main">
                                 <div class="queue-item-title">
                                     <strong><?= e($lu['full_name']) ?></strong>
-                                    <span class="mono text-muted">@<?= e($lu['username']) ?></span>
                                     <span class="badge badge-dept"><?= e($lu['department_code']) ?></span>
                                 </div>
                                 <div class="queue-item-sub">
-                                    <?= e($lu['failed_attempts']) ?> failed attempts &middot; Until: <?= e($lu['locked_until']) ?>
+                                    <?= e($lu['failed_attempts']) ?> failed attempts &middot; Until <?= e($lu['locked_until']) ?>
                                 </div>
                             </div>
                             <div class="queue-item-actions">
-                                <button type="button"
-                                        class="btn btn-primary btn-sm"
-                                        data-gov-action="unlock_account"
-                                        data-user-id="<?= e($lu['user_id']) ?>">Unlock</button>
+                                <button type="button" class="btn btn-primary btn-sm" data-gov-action="unlock_account" data-user-id="<?= e($lu['user_id']) ?>">Unlock</button>
                             </div>
                         </li>
                         <?php endforeach; ?>
                     </ul>
                 <?php endif; ?>
-            </article>
-
-            <!-- Retention Policy Status (Admin Only) -->
-            <article class="card gov-card">
-                <div class="card-header">
-                    <div>
-                        <h2 class="card-title">Retention Policy Status</h2>
-                        <p class="card-subtitle">Compliance posture across classification tiers.</p>
-                    </div>
-                    <a href="<?= e(app_url('admin/reports.php')) ?>" class="btn btn-secondary btn-sm">Reports</a>
-                </div>
-                <?php if (empty($governance['retention_policies'])): ?>
-                    <div class="empty-panel">
-                        <?= svg_icon('file', 'icon-md') ?>
-                        <p>No retention policies configured.</p>
-                    </div>
-                <?php else: ?>
-                    <div class="retention-grid">
-                        <?php foreach ($governance['retention_policies'] as $rp):
-                            $rpBadge = $rp['overdue_count'] > 0 ? 'badge-warning' : ($rp['legal_hold_count'] > 0 ? 'badge-info' : 'badge-verified');
-                        ?>
-                        <div class="retention-item">
-                            <div class="retention-top">
-                                <span class="badge <?= e(classification_badge_class($rp['classification'])) ?>"><?= e($rp['classification']) ?></span>
-                                <span class="badge <?= e($rpBadge) ?>"><?= e($rp['status']) ?></span>
-                            </div>
-                            <div class="retention-meta">
-                                <span><?= e($rp['doc_count']) ?> docs &middot; <?= e($rp['retention_years']) ?>y retention</span>
-                                <span class="mono"><?= e($rp['policy_code']) ?></span>
-                            </div>
-                        </div>
-                        <?php endforeach; ?>
-                    </div>
-                <?php endif; ?>
-            </article>
+            </div>
             <?php endif; ?>
-        </div>
-    </section>
-    <?php endif; ?>
 
-    <!-- B. Lazy-Loaded Telemetry & Charts Section -->
-    <section class="charts-section" aria-label="Security Telemetry Charts">
-        <div class="section-toolbar">
-            <div>
-                <h2 class="section-title">Security Telemetry</h2>
-                <p class="section-subtitle">Interactive trends with accessible data-table alternatives.</p>
-            </div>
-            <div class="range-toggle" role="group" aria-label="Chart Time Window">
-                <button type="button" class="chip-btn" data-chart-range="24h" aria-pressed="false">24h</button>
-                <button type="button" class="chip-btn is-active" data-chart-range="7d" aria-pressed="true">7d</button>
-                <button type="button" class="chip-btn" data-chart-range="30d" aria-pressed="false">30d</button>
-            </div>
-        </div>
-
-        <div class="charts-grid" id="chartsGrid">
-            <!-- Chart 1: Failed Logins & Unauthorized Attempts -->
-            <article class="card chart-card" data-chart-card="timeseries">
-                <div class="card-header">
-                    <div>
-                        <h3 class="card-title">Failed Logins &amp; Unauthorized Attempts</h3>
-                        <p class="card-subtitle">Stacked by security event type</p>
+            <!-- Retention Tiers Mini-Grid (mirrors Image 2's 2-col breakdown pills) -->
+            <div class="bento-mini-section">
+                <div class="bento-mini-heading">
+                    <span>Retention Policy Posture</span>
+                    <?php if (!empty($governance['is_admin'])): ?>
+                        <a href="<?= e(app_url('admin/reports.php')) ?>" class="bento-mini-link">Reports</a>
+                    <?php endif; ?>
+                </div>
+                <?php if (!empty($governance['retention_policies'])): ?>
+                <div class="tier-mini-grid">
+                    <?php foreach ($governance['retention_policies'] as $rp):
+                        $tierClass = strtolower((string) $rp['classification']);
+                    ?>
+                    <div class="tier-mini-pill">
+                        <span class="tier-mini-name tier-mini-name--<?= e($tierClass) ?>"><?= e($rp['classification']) ?></span>
+                        <span class="tier-mini-count"><?= e($rp['doc_count']) ?></span>
                     </div>
-                    <button type="button" class="btn btn-secondary btn-sm" data-toggle-table="timeseries" aria-expanded="false">
+                    <?php endforeach; ?>
+                </div>
+                <?php else: ?>
+                <div class="tier-mini-grid">
+                    <div class="tier-mini-pill"><span class="tier-mini-name tier-mini-name--public">Public</span><span class="tier-mini-count"><?= e($kpis[4]['display'] ?? '0') ?></span></div>
+                    <div class="tier-mini-pill"><span class="tier-mini-name tier-mini-name--internal">Verified</span><span class="tier-mini-count"><?= e($kpis[3]['display'] ?? '0/0') ?></span></div>
+                </div>
+                <?php endif; ?>
+            </div>
+        </article>
+
+        <!-- Bento Column 2: Security Telemetry Trend Chart -->
+        <article class="card bento-card chart-card" data-chart-card="timeseries">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Security Events Trend</h2>
+                    <p class="card-subtitle">Failed logins &amp; unauthorized attempts</p>
+                </div>
+                <div class="bento-chart-controls">
+                    <div class="range-toggle" role="group" aria-label="Chart Time Window">
+                        <button type="button" class="chip-btn" data-chart-range="24h" aria-pressed="false">24h</button>
+                        <button type="button" class="chip-btn is-active" data-chart-range="7d" aria-pressed="true">7d</button>
+                        <button type="button" class="chip-btn" data-chart-range="30d" aria-pressed="false">30d</button>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" data-toggle-table="timeseries" aria-expanded="false" title="Toggle Data Table">
                         <?= svg_icon('table', 'icon-xs') ?>
-                        <span>Data Table</span>
                     </button>
                 </div>
-                <div class="chart-stage" id="chartTimeseriesStage">
-                    <div class="skeleton-box" aria-hidden="true"></div>
-                </div>
-                <div class="chart-table-wrap is-hidden" id="chartTimeseriesTable"></div>
-            </article>
+            </div>
+            <div class="chart-stage" id="chartTimeseriesStage">
+                <div class="skeleton-box" aria-hidden="true"></div>
+            </div>
+            <div class="chart-table-wrap is-hidden" id="chartTimeseriesTable"></div>
+        </article>
 
+        <!-- Bento Column 3: Security Events Live Feed (mirrors Image 2's Top Callers list) -->
+        <article class="card bento-card events-card">
+            <div class="card-header">
+                <div>
+                    <h2 class="card-title">Security Events</h2>
+                    <p class="card-subtitle">Role-scoped immutable audit stream</p>
+                </div>
+                <div class="btn-row">
+                    <button type="button" class="btn btn-secondary btn-sm" id="refreshEventsBtn" aria-label="Refresh security events">
+                        <?= svg_icon('refresh', 'icon-xs') ?>
+                    </button>
+                    <a href="<?= e($scope['full_audit_url']) ?>" class="btn btn-secondary btn-sm">Full Log</a>
+                </div>
+            </div>
+
+            <div class="filter-chips" role="group" aria-label="Filter Security Events">
+                <button type="button" class="chip-btn is-active" data-event-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="chip-btn" data-event-filter="critical" aria-pressed="false">Critical</button>
+                <button type="button" class="chip-btn" data-event-filter="unauthorized" aria-pressed="false">Blocked</button>
+                <button type="button" class="chip-btn" data-event-filter="integrity" aria-pressed="false">Integrity</button>
+                <button type="button" class="chip-btn" data-event-filter="auth" aria-pressed="false">Auth</button>
+                <button type="button" class="chip-btn" data-event-filter="documents" aria-pressed="false">Docs</button>
+            </div>
+
+            <ul class="events-feed" id="securityEventsFeed" aria-live="polite">
+            <?php if (empty($initialEvents['items'])): ?>
+                <li class="empty-panel">
+                    <?= svg_icon('activity', 'icon-md') ?>
+                    <p>No security events match this filter.</p>
+                </li>
+            <?php else: ?>
+                <?php foreach ($initialEvents['items'] as $ev):
+                    $sevLower = strtolower($ev['severity']);
+                    $sevIcon = $ev['severity'] === 'CRITICAL' ? 'x_circle' : ($ev['severity'] === 'WARNING' ? 'alert' : 'check');
+                ?>
+                <li class="event-row event-row--<?= e($sevLower) ?>">
+                    <div class="event-row-top">
+                        <span class="badge <?= e(severity_badge_class($ev['severity'])) ?>">
+                            <?= svg_icon($sevIcon, 'icon-xs') ?>
+                            <span><?= e($ev['severity']) ?></span>
+                        </span>
+                        <span class="event-action mono"><?= e($ev['action']) ?></span>
+                        <span class="event-time" title="<?= e($ev['timestamp']) ?>"><?= e($ev['timestamp_rel']) ?></span>
+                    </div>
+                    <div class="event-row-meta">
+                        <span>Actor: <strong class="mono"><?= e($ev['actor']) ?></strong></span>
+                        <span>Resource:
+                            <?php if ($ev['resource_url']): ?>
+                                <a href="<?= e($ev['resource_url']) ?>" class="mono"><?= e($ev['resource']) ?></a>
+                            <?php else: ?>
+                                <span class="mono"><?= e($ev['resource']) ?></span>
+                            <?php endif; ?>
+                        </span>
+                        <span>Result: <strong><?= e($ev['result']) ?></strong></span>
+                    </div>
+                </li>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            </ul>
+        </article>
+    </section>
+
+    <!-- C. Additional Security Telemetry Charts (3-Column Grid) -->
+    <section class="charts-section" aria-label="Detailed Security Telemetry">
+        <div class="charts-grid charts-grid--3col" id="chartsGrid">
             <!-- Chart 2: Access Activity Heatmap -->
             <article class="card chart-card" data-chart-card="heatmap">
                 <div class="card-header">
@@ -431,7 +527,7 @@ include APP_ROOT . '/includes/header.php';
         </div>
     </section>
 
-    <!-- Main Balanced Two-Column Workspace -->
+    <!-- D. Workspace Row: Authorized Documents Table + Account Security Panel -->
     <div class="dashboard-main-grid">
         <!-- Left Column: Authorized Documents Table -->
         <section class="card docs-panel" aria-label="Authorized Documents">
@@ -547,70 +643,8 @@ include APP_ROOT . '/includes/header.php';
             </div>
         </section>
 
-        <!-- Right Column: Security Events Feed + Account Security Panel -->
-        <aside class="side-stack" aria-label="Security Events and Account Security">
-            <!-- Security Events Live Feed -->
-            <section class="card events-card">
-                <div class="card-header">
-                    <div>
-                        <h2 class="card-title">Security Events</h2>
-                        <p class="card-subtitle">Role-scoped immutable audit stream</p>
-                    </div>
-                    <div class="btn-row">
-                        <button type="button" class="btn btn-secondary btn-sm" id="refreshEventsBtn" aria-label="Refresh security events">
-                            <?= svg_icon('refresh', 'icon-xs') ?>
-                        </button>
-                        <a href="<?= e($scope['full_audit_url']) ?>" class="btn btn-secondary btn-sm">Full Log</a>
-                    </div>
-                </div>
-
-                <div class="filter-chips" role="group" aria-label="Filter Security Events">
-                    <button type="button" class="chip-btn is-active" data-event-filter="all" aria-pressed="true">All</button>
-                    <button type="button" class="chip-btn" data-event-filter="critical" aria-pressed="false">Critical</button>
-                    <button type="button" class="chip-btn" data-event-filter="unauthorized" aria-pressed="false">Blocked</button>
-                    <button type="button" class="chip-btn" data-event-filter="integrity" aria-pressed="false">Integrity</button>
-                    <button type="button" class="chip-btn" data-event-filter="auth" aria-pressed="false">Auth</button>
-                    <button type="button" class="chip-btn" data-event-filter="documents" aria-pressed="false">Docs</button>
-                </div>
-
-                <ul class="events-feed" id="securityEventsFeed" aria-live="polite">
-                <?php if (empty($initialEvents['items'])): ?>
-                    <li class="empty-panel">
-                        <?= svg_icon('activity', 'icon-md') ?>
-                        <p>No security events match this filter.</p>
-                    </li>
-                <?php else: ?>
-                    <?php foreach ($initialEvents['items'] as $ev):
-                        $sevLower = strtolower($ev['severity']);
-                        $sevIcon = $ev['severity'] === 'CRITICAL' ? 'x_circle' : ($ev['severity'] === 'WARNING' ? 'alert' : 'check');
-                    ?>
-                    <li class="event-row event-row--<?= e($sevLower) ?>">
-                        <div class="event-row-top">
-                            <span class="badge <?= e(severity_badge_class($ev['severity'])) ?>">
-                                <?= svg_icon($sevIcon, 'icon-xs') ?>
-                                <span><?= e($ev['severity']) ?></span>
-                            </span>
-                            <span class="event-action mono"><?= e($ev['action']) ?></span>
-                            <span class="event-time" title="<?= e($ev['timestamp']) ?>"><?= e($ev['timestamp_rel']) ?></span>
-                        </div>
-                        <div class="event-row-meta">
-                            <span>Actor: <strong class="mono"><?= e($ev['actor']) ?></strong></span>
-                            <span>Resource:
-                                <?php if ($ev['resource_url']): ?>
-                                    <a href="<?= e($ev['resource_url']) ?>" class="mono"><?= e($ev['resource']) ?></a>
-                                <?php else: ?>
-                                    <span class="mono"><?= e($ev['resource']) ?></span>
-                                <?php endif; ?>
-                            </span>
-                            <span>Result: <strong><?= e($ev['result']) ?></strong></span>
-                        </div>
-                    </li>
-                    <?php endforeach; ?>
-                <?php endif; ?>
-                </ul>
-            </section>
-
-            <!-- Account Security Panel -->
+        <!-- Right Column: Account Security Panel -->
+        <aside class="side-stack" aria-label="Account Security">
             <section class="card account-sec-card">
                 <div class="card-header">
                     <div>

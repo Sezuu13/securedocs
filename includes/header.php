@@ -151,7 +151,7 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
                 <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle navigation">
                     <span></span><span></span><span></span>
                 </button>
-                <div>
+                <div class="topbar-title-group">
                     <h1 class="page-heading"><?= e($pageTitle) ?></h1>
                     <?php if (!empty($pageSubtitle)): ?>
                         <p class="page-subheading"><?= e($pageSubtitle) ?></p>
@@ -160,24 +160,37 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
             </div>
             <?php if ($user !== null): ?>
             <div class="topbar-right">
-                <button type="button" class="btn-icon-toggle" id="themeToggleBtn" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle light/dark theme">
+                <button type="button" class="btn-icon-toggle btn-icon-circle" id="themeToggleBtn" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle light/dark theme">
                     <span class="theme-icon-sun"><?= svg_icon('sun', 'icon-xs') ?></span>
                     <span class="theme-icon-moon"><?= svg_icon('moon', 'icon-xs') ?></span>
-                    <span class="theme-label">Theme</span>
                 </button>
-                <div class="session-pill" title="Automatic inactivity session timeout">
-                    <?= svg_icon('lock', 'icon-xs') ?>
-                    <span id="sessionTimerDisplay">--:--</span>
+                <div class="header-pill header-pill--scope" title="Current department scope">
+                    <span class="header-pill-label">Department</span>
+                    <strong class="header-pill-value"><?= e($user['role'] === 'System Administrator' || $user['role'] === 'Auditor' ? 'ALL' : $user['department_code']) ?></strong>
                 </div>
+                <?php if ($user['role'] !== 'Auditor'): ?>
+                <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn-header-cta">
+                    <?= svg_icon('upload', 'icon-xs') ?>
+                    <span>Upload Doc</span>
+                </a>
+                <?php else: ?>
+                <a href="<?= e(app_url('admin/reports.php')) ?>" class="btn-header-cta">
+                    <?= svg_icon('download', 'icon-xs') ?>
+                    <span>Audit Reports</span>
+                </a>
+                <?php endif; ?>
                 <div class="user-menu" id="headerUserMenu">
                     <button type="button"
-                            class="user-menu-trigger"
+                            class="user-menu-trigger user-menu-trigger--pill"
                             id="userMenuTrigger"
                             aria-haspopup="menu"
                             aria-expanded="false"
                             aria-controls="userMenuDropdown">
                         <?= render_user_avatar($user, 'avatar-xs') ?>
-                        <span class="user-menu-name"><?= e($user['full_name']) ?></span>
+                        <span class="user-menu-text">
+                            <span class="user-menu-name"><?= e($user['full_name']) ?></span>
+                            <span class="user-menu-status">Signed in</span>
+                        </span>
                         <span class="user-menu-caret" aria-hidden="true">&#9662;</span>
                     </button>
                     <div class="user-menu-dropdown is-hidden" id="userMenuDropdown" role="menu" aria-labelledby="userMenuTrigger">
