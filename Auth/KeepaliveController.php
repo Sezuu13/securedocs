@@ -20,11 +20,15 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 init_secure_session();
 
-if (!is_logged_in() || current_user() === null) {
+$user = current_user();
+if (!is_logged_in() || $user === null) {
     http_response_code(401);
     echo json_encode(['ok' => false, 'error' => 'Session expired.']);
     exit;
 }
+
+$pdo = get_db();
+enforce_api_rate_limit($pdo, 'keepalive', 30, 60, (int) $user['user_id']);
 
 $submitted = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($_POST['csrf_token'] ?? null);
 if (!csrf_verify(is_string($submitted) ? $submitted : null)) {
@@ -33,9 +37,17 @@ if (!csrf_verify(is_string($submitted) ? $submitted : null)) {
     exit;
 }
 
+if (!touch_and_validate_user_session($pdo, (int) $user['user_id'], true)) {
+    destroy_secure_session();
+    http_response_code(401);
+    echo json_encode(['ok' => false, 'error' => 'Session revoked or expired.']);
+    exit;
+}
+
 $_SESSION['last_activity'] = time();
 
 echo json_encode([
-    'ok'        => true,
-    'remaining' => SESSION_TIMEOUT_SECONDS,
+    'ok'         => true,
+    'remaining'  => SESSION_TIMEOUT_SECONDS,
+    'expires_at' => date('c', time() + SESSION_TIMEOUT_SECONDS),
 ]);

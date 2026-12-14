@@ -105,6 +105,15 @@ if (!$version) {
 
 $check = verify_version_integrity($pdo, $doc, $version, $currentUser, 'pre-download');
 if (!$check['ok']) {
+    record_integrity_run(
+        $pdo,
+        'Pre-Download',
+        (int) $currentUser['user_id'],
+        1,
+        0,
+        1,
+        sprintf('Halted download of %s (%s): SHA-256 mismatch.', $doc['document_code'], $version['version_number'])
+    );
     http_response_code(409);
     $pageTitle = 'Download Blocked — Integrity Violation';
     $pageSubtitle = $doc['document_code'] . ' (' . $version['version_number'] . ')';
@@ -133,7 +142,7 @@ if (!$check['ok']) {
             <div class="hash-box hash-box-danger"><?= e($check['current_hash'] ?? 'FILE MISSING OR UNREADABLE') ?></div>
         </div>
 
-        <p class="security-note" style="max-width:none;">
+        <p class="security-note security-note-full">
             A <strong>CRITICAL</strong> <code>INTEGRITY_TAMPER_DETECTED</code> alert has been written to the immutable audit trail and the document has been flagged as <strong>Compromised</strong>. Please notify the System Administrator and Auditor immediately.
         </p>
         <div class="btn-row mt-2">

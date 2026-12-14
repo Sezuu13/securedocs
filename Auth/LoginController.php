@@ -24,6 +24,7 @@ $notice = match ($reason) {
     'timeout'  => 'Your session expired after 15 minutes of inactivity. Please sign in again.',
     'logout'   => 'You have been signed out securely and your session was terminated.',
     'inactive' => 'Your account is no longer active. Please contact a System Administrator.',
+    'revoked'  => 'Your session was revoked from Account Security or terminated remotely. Please sign in again.',
     'security' => 'Your session was terminated due to a security validation mismatch. Please sign in again.',
     default    => '',
 };

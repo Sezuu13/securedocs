@@ -1,0 +1,10 @@
+{
+    "document_code": "DOC-2026-0026",
+    "title": "Warehouse Cold-Chain Telemetry Thresholds",
+    "classification": "Internal",
+    "policy_code": "RET-INT-5Y",
+    "controls": {
+        "sha256_verified": true,
+        "rbac_enforced": true
+    }
+}

@@ -1,0 +1,10 @@
+{
+    "document_code": "DOC-2026-0018",
+    "title": "Facility Badge Access Audit Schedule",
+    "classification": "Confidential",
+    "policy_code": "RET-CONF-7Y",
+    "controls": {
+        "sha256_verified": true,
+        "rbac_enforced": true
+    }
+}

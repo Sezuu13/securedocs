@@ -552,3 +552,35 @@ function generate_document_code(PDO $pdo): string
 
     return $prefix . sprintf('%04d', $nextNum);
 }
+
+/**
+ * Records a completed verification run in `integrity_runs` for dashboard trending.
+ */
+function record_integrity_run(
+    PDO $pdo,
+    string $runType,
+    ?int $initiatedBy,
+    int $totalChecked,
+    int $passedCount,
+    int $failedCount,
+    string $notes = ''
+): void {
+    $allowedTypes = ['Scheduled', 'Batch', 'On-Demand', 'Pre-Download'];
+    $type = in_array($runType, $allowedTypes, true) ? $runType : 'On-Demand';
+    try {
+        $stmt = $pdo->prepare(
+            'INSERT INTO integrity_runs (run_type, initiated_by, total_checked, passed_count, failed_count, notes, ran_at)
+             VALUES (:type, :by_uid, :total, :passed, :failed, :notes, NOW())'
+        );
+        $stmt->execute([
+            ':type'   => $type,
+            ':by_uid' => $initiatedBy,
+            ':total'  => max(0, $totalChecked),
+            ':passed' => max(0, $passedCount),
+            ':failed' => max(0, $failedCount),
+            ':notes'  => mb_substr($notes, 0, 255),
+        ]);
+    } catch (PDOException $e) {
+        error_log('[SecureDocs Integrity Run Log Error] ' . $e->getMessage());
+    }
+}

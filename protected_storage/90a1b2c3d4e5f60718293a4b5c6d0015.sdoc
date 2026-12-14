@@ -1,0 +1,8 @@
+SECUREDOCS CONTROLLED RECORD
+Code: DOC-2026-0015
+Title: Incident Response Playbook: Ransomware Containment
+Classification: Confidential
+Retention Policy: RET-CONF-7Y
+
+Confidential security operations containment workflow for endpoint
+isolation, token revocation, and forensic imaging.

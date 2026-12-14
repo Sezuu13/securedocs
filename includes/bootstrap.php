@@ -21,6 +21,8 @@ require_once $rootDir . '/table_settings/table_config.php';
 // 2. Core Helper & Audit Services
 require_once $rootDir . '/Services/UiHelperService.php';
 require_once $rootDir . '/Services/AuditLoggerService.php';
+require_once $rootDir . '/Services/PrivacyMaskingService.php';
+require_once $rootDir . '/Services/RateLimiterService.php';
 
 // 3. HTTP & Request Middleware
 require_once $rootDir . '/Middleware/SecurityHeadersMiddleware.php';
@@ -28,6 +30,7 @@ require_once $rootDir . '/Middleware/CsrfMiddleware.php';
 
 // 4. Authentication & Role Permissions
 require_once $rootDir . '/Auth/RolePermissions.php';
+require_once $rootDir . '/Services/SessionRegistryService.php';
 require_once $rootDir . '/Auth/SessionAuth.php';
 require_once $rootDir . '/Middleware/AuthMiddleware.php';
 
@@ -36,3 +39,4 @@ require_once $rootDir . '/Services/FileSecurityService.php';
 require_once $rootDir . '/Services/DocumentService.php';
 require_once $rootDir . '/Services/UserService.php';
 require_once $rootDir . '/Services/ReportService.php';
+require_once $rootDir . '/Services/DashboardService.php';

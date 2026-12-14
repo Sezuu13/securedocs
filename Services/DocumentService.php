@@ -257,6 +257,15 @@ function create_document_record(PDO $pdo, array $form, array $uploadResult, arra
         $pdo->beginTransaction();
 
         $docCode = generate_document_code($pdo);
+        $retMap = [
+            'Public'       => ['RET-PUB-3Y', 3, 365, 0],
+            'Internal'     => ['RET-INT-5Y', 5, 180, 0],
+            'Confidential' => ['RET-CONF-7Y', 7, 90, 0],
+            'Restricted'   => ['RET-REST-10Y', 10, 60, 1],
+        ];
+        [$retCode, $retYears, $reviewDays, $legalHold] = $retMap[$form['classification']] ?? ['RET-INT-5Y', 5, 180, 0];
+        $retUntil = date('Y-m-d', strtotime('+' . $retYears . ' years'));
+        $reviewDue = date('Y-m-d H:i:s', strtotime('+' . $reviewDays . ' days'));
 
         $insertDoc = $pdo->prepare(
             'INSERT INTO documents (
@@ -264,13 +273,15 @@ function create_document_record(PDO $pdo, array $form, array $uploadResult, arra
                 owner_user_id, uploaded_by, classification, status, integrity_status,
                 last_verified_at, last_verified_by, current_version_label,
                 original_filename, stored_filename, mime_type, file_extension,
-                file_size_bytes, file_hash, is_soft_deleted
+                file_size_bytes, file_hash, retention_policy_code, retention_until,
+                review_due_at, last_reviewed_at, legal_hold, is_soft_deleted
             ) VALUES (
                 :code, :title, :description, :category, :dept_id,
                 :owner_id, :uploaded_by, :classification, "Active", "Verified",
                 NOW(), :verified_by, "v1.0",
                 :orig_name, :stored_name, :mime_type, :ext,
-                :size_bytes, :file_hash, 0
+                :size_bytes, :file_hash, :ret_code, :ret_until,
+                :review_due, NOW(), :legal_hold, 0
             )'
         );
         $insertDoc->execute([
@@ -289,6 +300,10 @@ function create_document_record(PDO $pdo, array $form, array $uploadResult, arra
             ':ext'            => $uploadResult['file_extension'],
             ':size_bytes'     => $uploadResult['file_size_bytes'],
             ':file_hash'      => $uploadResult['file_hash'],
+            ':ret_code'       => $retCode,
+            ':ret_until'      => $retUntil,
+            ':review_due'     => $reviewDue,
+            ':legal_hold'     => $legalHold,
         ]);
         $newDocId = (int) $pdo->lastInsertId();
 

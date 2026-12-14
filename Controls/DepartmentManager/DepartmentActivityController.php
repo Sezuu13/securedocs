@@ -18,8 +18,18 @@ if ($currentUser['role'] === 'System Administrator' && isset($_GET['department_i
     $deptId = (int) $_GET['department_id'];
 }
 
+$filterMode = (string) ($_GET['filter'] ?? 'all');
+if (!in_array($filterMode, ['all', 'unauthorized', 'integrity'], true)) {
+    $filterMode = 'all';
+}
+
 $departments = fetch_departments($pdo);
 $logs = fetch_department_activity($pdo, $deptId, TABLE_DEPT_ACTIVITY_LIMIT);
+if ($filterMode === 'unauthorized') {
+    $logs = array_values(array_filter($logs, static fn(array $r): bool => in_array($r['action_type'], ['UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT', 'DOC_UPLOAD_REJECTED'], true)));
+} elseif ($filterMode === 'integrity') {
+    $logs = array_values(array_filter($logs, static fn(array $r): bool => in_array($r['action_type'], ['INTEGRITY_CHECK_PASS', 'INTEGRITY_TAMPER_DETECTED'], true)));
+}
 
 $deptName = $currentUser['department_name'];
 foreach ($departments as $dp) {
@@ -45,7 +55,8 @@ include APP_ROOT . '/includes/header.php';
 
         <?php if ($currentUser['role'] === 'System Administrator'): ?>
             <form method="get" action="<?= e(app_url('documents/activity.php')) ?>" class="btn-row">
-                <select name="department_id" class="form-control" style="width:auto;">
+                <input type="hidden" name="filter" value="<?= e($filterMode) ?>">
+                <select name="department_id" class="form-control form-control-auto" aria-label="Select department">
                     <?php foreach ($departments as $dp): ?>
                         <option value="<?= e($dp['department_id']) ?>" <?= $deptId === (int) $dp['department_id'] ? 'selected' : '' ?>>
                             <?= e($dp['department_code'] . ' — ' . $dp['department_name']) ?>
@@ -55,6 +66,12 @@ include APP_ROOT . '/includes/header.php';
                 <button type="submit" class="btn btn-primary btn-sm">Switch</button>
             </form>
         <?php endif; ?>
+    </div>
+
+    <div class="filter-pills">
+        <a href="<?= e(app_url('documents/activity.php?' . http_build_query(['department_id' => $deptId, 'filter' => 'all']))) ?>" class="pill-link <?= $filterMode === 'all' ? 'is-active' : '' ?>">All Events</a>
+        <a href="<?= e(app_url('documents/activity.php?' . http_build_query(['department_id' => $deptId, 'filter' => 'unauthorized']))) ?>" class="pill-link <?= $filterMode === 'unauthorized' ? 'is-active' : '' ?>">Unauthorized Attempts</a>
+        <a href="<?= e(app_url('documents/activity.php?' . http_build_query(['department_id' => $deptId, 'filter' => 'integrity']))) ?>" class="pill-link <?= $filterMode === 'integrity' ? 'is-active' : '' ?>">Integrity Checks</a>
     </div>
 
     <div class="table-wrap">

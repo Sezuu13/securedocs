@@ -127,6 +127,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $focusDocId = isset($_GET['id']) && ctype_digit((string) $_GET['id']) ? (int) $_GET['id'] : 0;
+$statusFilter = (string) ($_GET['status'] ?? '');
+if (!in_array($statusFilter, ['Verified', 'Compromised', 'Unverified'], true)) {
+    $statusFilter = '';
+}
 
 $listStmt = $pdo->query(
     'SELECT d.*, dept.department_code,
@@ -145,6 +149,9 @@ foreach ($allDocs as $d) {
         if ($focusDocId > 0 && (int) $d['document_id'] !== $focusDocId) {
             continue;
         }
+        if ($statusFilter !== '' && $d['integrity_status'] !== $statusFilter) {
+            continue;
+        }
         $verifiableDocs[] = $d;
     }
 }
@@ -157,6 +164,18 @@ foreach ($results as $res) {
     } else {
         $failedCount++;
     }
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($results)) {
+    $runType = (($_POST['mode'] ?? 'single') === 'batch') ? 'Batch' : 'On-Demand';
+    record_integrity_run(
+        $pdo,
+        $runType,
+        (int) $currentUser['user_id'],
+        count($results),
+        $passedCount,
+        $failedCount,
+        sprintf('%s SHA-256 verification (%d intact, %d failed).', $runType, $passedCount, $failedCount)
+    );
 }
 
 include APP_ROOT . '/includes/header.php';
@@ -181,7 +200,7 @@ include APP_ROOT . '/includes/header.php';
     <?php foreach ($results as $res): ?>
         <?php $ok = $res['check']['ok']; ?>
         <div class="callout <?= $ok ? 'callout-success' : 'callout-danger' ?>">
-            <div class="card-header mb-2" style="margin-bottom:8px;">
+            <div class="card-header mb-2">
                 <div>
                     <strong><?= e($res['document_code']) ?> — <?= e($res['title']) ?> (<?= e($res['version_number']) ?>)</strong>
                     <?php if ($canSeeStorageKeys): ?>
@@ -194,13 +213,13 @@ include APP_ROOT . '/includes/header.php';
             </div>
             <p class="text-sm mb-2"><?= e($res['check']['reason']) ?></p>
 
-            <div class="form-grid" style="gap:10px;">
+            <div class="form-grid">
                 <div>
-                    <div class="text-xs" style="font-weight:700;margin-bottom:4px;">Stored Baseline SHA-256</div>
+                    <div class="form-label">Stored Baseline SHA-256</div>
                     <div class="hash-box"><?= e($res['check']['stored_hash']) ?></div>
                 </div>
                 <div>
-                    <div class="text-xs" style="font-weight:700;margin-bottom:4px;">Recalculated Disk SHA-256</div>
+                    <div class="form-label">Recalculated Disk SHA-256</div>
                     <div class="hash-box <?= $ok ? 'hash-box-success' : 'hash-box-danger' ?>">
                         <?= e($res['check']['current_hash'] ?? 'MISSING / UNREADABLE') ?>
                     </div>
@@ -224,9 +243,15 @@ include APP_ROOT . '/includes/header.php';
                 Every check reads the physical file from <code>protected_storage/</code>, computes <code>hash_file('sha256')</code>, and compares via constant-time <code>hash_equals()</code>.
             </p>
         </div>
-        <?php if ($focusDocId > 0): ?>
+        <?php if ($focusDocId > 0 || $statusFilter !== ''): ?>
             <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="btn btn-secondary btn-sm">Show All Documents</a>
         <?php endif; ?>
+    </div>
+
+    <div class="filter-pills">
+        <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="pill-link <?= $statusFilter === '' ? 'is-active' : '' ?>">All Visible</a>
+        <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>" class="pill-link <?= $statusFilter === 'Compromised' ? 'is-active' : '' ?>">Compromised Only</a>
+        <a href="<?= e(app_url('documents/verify_integrity.php?status=Verified')) ?>" class="pill-link <?= $statusFilter === 'Verified' ? 'is-active' : '' ?>">Verified Only</a>
     </div>
 
     <form method="post" action="<?= e(app_url('documents/verify_integrity.php')) ?>" id="batchVerifyForm">

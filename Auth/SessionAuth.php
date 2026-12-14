@@ -71,6 +71,7 @@ function current_user(): ?array
         'SELECT u.user_id, u.employee_code, u.username, u.email, u.full_name,
                 u.role, u.department_id, u.account_status, u.last_login_at,
                 u.last_login_ip, u.password_changed_at, u.must_change_password,
+                u.mfa_enabled, u.mfa_method, u.mfa_enrolled_at,
                 d.department_code, d.department_name
          FROM users u
          INNER JOIN departments d ON d.department_id = u.department_id
@@ -130,6 +131,7 @@ function complete_user_login(PDO $pdo, array $user): void
     ]);
 
     record_login_attempt($pdo, (string) $user['username'], true, (int) $user['user_id'], null);
+    register_user_session($pdo, (int) $user['user_id']);
 
     audit_log(
         $pdo,

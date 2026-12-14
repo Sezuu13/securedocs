@@ -1,6 +1,6 @@
 -- =============================================================================
 -- SecureDocs: Enterprise Document Security and Access Management System
--- Database Schema & Realistic Fictional Seed Data
+-- Extended Database Schema & Realistic Baseline Seed Data
 -- Target Engine: MariaDB 10.4+ / MySQL 8.0+ (XAMPP / phpMyAdmin Compatible)
 -- =============================================================================
 
@@ -19,6 +19,11 @@ DROP TRIGGER IF EXISTS `trg_audit_logs_no_update`;
 DROP TRIGGER IF EXISTS `trg_audit_logs_no_delete`;
 
 -- Drop tables in safe order
+DROP TABLE IF EXISTS `api_rate_limits`;
+DROP TABLE IF EXISTS `retention_policies`;
+DROP TABLE IF EXISTS `integrity_runs`;
+DROP TABLE IF EXISTS `user_sessions`;
+DROP TABLE IF EXISTS `access_requests`;
 DROP TABLE IF EXISTS `audit_logs`;
 DROP TABLE IF EXISTS `login_attempts`;
 DROP TABLE IF EXISTS `document_permissions`;
@@ -68,6 +73,9 @@ CREATE TABLE `users` (
     `last_login_ip`        VARCHAR(45) NULL DEFAULT NULL,
     `must_change_password` TINYINT(1) NOT NULL DEFAULT 0,
     `password_changed_at`  DATETIME NULL DEFAULT NULL,
+    `mfa_enabled`          TINYINT(1) NOT NULL DEFAULT 0,
+    `mfa_method`           ENUM('None', 'TOTP', 'WebAuthn', 'HardwareKey') NOT NULL DEFAULT 'None',
+    `mfa_enrolled_at`      DATETIME NULL DEFAULT NULL,
     `created_by`           INT UNSIGNED NULL DEFAULT NULL,
     `created_at`           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at`           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -111,6 +119,11 @@ CREATE TABLE `documents` (
     `file_extension`        VARCHAR(15)  NOT NULL,
     `file_size_bytes`       BIGINT UNSIGNED NOT NULL,
     `file_hash`             CHAR(64)     NOT NULL,
+    `retention_policy_code` VARCHAR(30)  NOT NULL DEFAULT 'RET-INT-5Y',
+    `retention_until`       DATE NULL DEFAULT NULL,
+    `review_due_at`         DATETIME NULL DEFAULT NULL,
+    `last_reviewed_at`      DATETIME NULL DEFAULT NULL,
+    `legal_hold`            TINYINT(1)   NOT NULL DEFAULT 0,
     `is_soft_deleted`       TINYINT(1)   NOT NULL DEFAULT 0,
     `deleted_at`            DATETIME NULL DEFAULT NULL,
     `deleted_by`            INT UNSIGNED NULL DEFAULT NULL,
@@ -126,6 +139,7 @@ CREATE TABLE `documents` (
     KEY `idx_docs_category` (`category`),
     KEY `idx_docs_status` (`status`),
     KEY `idx_docs_integrity` (`integrity_status`),
+    KEY `idx_docs_review_due` (`review_due_at`),
     KEY `idx_docs_deleted_by` (`deleted_by`),
     KEY `idx_docs_verified_by` (`last_verified_by`),
     CONSTRAINT `fk_docs_department`
@@ -147,7 +161,6 @@ CREATE TABLE `documents` (
 
 -- =============================================================================
 -- 4. DOCUMENT VERSIONS
--- Preserves full history: physical file, SHA-256 hash, uploader, timestamp
 -- =============================================================================
 CREATE TABLE `document_versions` (
     `version_id`        INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -197,6 +210,7 @@ CREATE TABLE `document_permissions` (
     UNIQUE KEY `uq_doc_user_permission` (`document_id`, `user_id`),
     KEY `idx_perm_user` (`user_id`),
     KEY `idx_perm_granted_by` (`granted_by`),
+    KEY `idx_perm_expires` (`expires_at`),
     CONSTRAINT `fk_perm_document`
         FOREIGN KEY (`document_id`) REFERENCES `documents` (`document_id`)
         ON UPDATE CASCADE ON DELETE CASCADE,
@@ -209,7 +223,7 @@ CREATE TABLE `document_permissions` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =============================================================================
--- 6. LOGIN ATTEMPTS (Brute-Force Tracking per Username & IP Address)
+-- 6. LOGIN ATTEMPTS
 -- =============================================================================
 CREATE TABLE `login_attempts` (
     `attempt_id`     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -224,6 +238,7 @@ CREATE TABLE `login_attempts` (
     KEY `idx_login_username_time` (`username`, `attempted_at`),
     KEY `idx_login_ip_time` (`ip_address`, `attempted_at`),
     KEY `idx_login_user_id` (`user_id`),
+    KEY `idx_login_time_ok` (`attempted_at`, `was_successful`),
     CONSTRAINT `fk_login_attempts_user`
         FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`)
         ON UPDATE CASCADE ON DELETE SET NULL
@@ -243,6 +258,7 @@ CREATE TABLE `audit_logs` (
                              'ACCOUNT_UNLOCKED',
                              'LOGOUT',
                              'SESSION_TIMEOUT',
+                             'SESSION_REVOKED',
                              'PASSWORD_CHANGE',
                              'USER_CREATED',
                              'USER_UPDATED',
@@ -257,8 +273,12 @@ CREATE TABLE `audit_logs` (
                              'DOC_ARCHIVE',
                              'DOC_RESTORE',
                              'DOC_DELETE',
+                             'DOC_REVIEWED',
                              'PERMISSION_GRANTED',
                              'PERMISSION_REVOKED',
+                             'ACCESS_REQUEST_SUBMITTED',
+                             'ACCESS_REQUEST_APPROVED',
+                             'ACCESS_REQUEST_DENIED',
                              'INTEGRITY_CHECK_PASS',
                              'INTEGRITY_TAMPER_DETECTED',
                              'UNAUTHORIZED_ACCESS_ATTEMPT',
@@ -291,7 +311,111 @@ CREATE TABLE `audit_logs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =============================================================================
--- SEED DATA: DEPARTMENTS
+-- 8. USER SESSIONS (Server-Side Active Session Registry & Remote Revocation)
+-- =============================================================================
+CREATE TABLE `user_sessions` (
+    `session_pk`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `session_token_hash` CHAR(64) NOT NULL,
+    `user_id`            INT UNSIGNED NOT NULL,
+    `device_label`       VARCHAR(120) NOT NULL,
+    `browser_family`     VARCHAR(60)  NOT NULL DEFAULT 'Browser',
+    `os_family`          VARCHAR(60)  NOT NULL DEFAULT 'Desktop',
+    `ip_address`         VARCHAR(45)  NOT NULL,
+    `is_revoked`         TINYINT(1)   NOT NULL DEFAULT 0,
+    `revoked_at`         DATETIME NULL DEFAULT NULL,
+    `revoked_by`         INT UNSIGNED NULL DEFAULT NULL,
+    `created_at`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `last_seen_at`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `expires_at`         DATETIME     NOT NULL,
+    PRIMARY KEY (`session_pk`),
+    UNIQUE KEY `uq_session_token_hash` (`session_token_hash`),
+    KEY `idx_sessions_user_active` (`user_id`, `is_revoked`, `expires_at`),
+    CONSTRAINT `fk_sessions_user`
+        FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT `fk_sessions_revoked_by`
+        FOREIGN KEY (`revoked_by`) REFERENCES `users` (`user_id`)
+        ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- 9. ACCESS REQUESTS (Clearance Request & Admin/Manager Approval Queue)
+-- =============================================================================
+CREATE TABLE `access_requests` (
+    `request_id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `document_id`        INT UNSIGNED NOT NULL,
+    `requester_user_id`  INT UNSIGNED NOT NULL,
+    `requested_download` TINYINT(1)   NOT NULL DEFAULT 0,
+    `justification`      VARCHAR(500) NOT NULL,
+    `status`             ENUM('Pending', 'Approved', 'Denied') NOT NULL DEFAULT 'Pending',
+    `reviewed_by`        INT UNSIGNED NULL DEFAULT NULL,
+    `reviewed_at`        DATETIME NULL DEFAULT NULL,
+    `decision_notes`     VARCHAR(300) NOT NULL DEFAULT '',
+    `created_at`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`request_id`),
+    KEY `idx_ar_status_created` (`status`, `created_at`),
+    KEY `idx_ar_doc` (`document_id`),
+    KEY `idx_ar_requester` (`requester_user_id`),
+    CONSTRAINT `fk_ar_doc`
+        FOREIGN KEY (`document_id`) REFERENCES `documents` (`document_id`)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT `fk_ar_requester`
+        FOREIGN KEY (`requester_user_id`) REFERENCES `users` (`user_id`)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT `fk_ar_reviewer`
+        FOREIGN KEY (`reviewed_by`) REFERENCES `users` (`user_id`)
+        ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- 10. INTEGRITY RUNS (Batch / Scheduled / On-Demand Verification Runs)
+-- =============================================================================
+CREATE TABLE `integrity_runs` (
+    `run_id`        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `run_type`      ENUM('Scheduled', 'Batch', 'On-Demand', 'Pre-Download') NOT NULL,
+    `initiated_by`  INT UNSIGNED NULL DEFAULT NULL,
+    `total_checked` INT UNSIGNED NOT NULL DEFAULT 0,
+    `passed_count`  INT UNSIGNED NOT NULL DEFAULT 0,
+    `failed_count`  INT UNSIGNED NOT NULL DEFAULT 0,
+    `notes`         VARCHAR(255) NOT NULL DEFAULT '',
+    `ran_at`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`run_id`),
+    KEY `idx_ir_ran_at` (`ran_at`),
+    CONSTRAINT `fk_ir_user`
+        FOREIGN KEY (`initiated_by`) REFERENCES `users` (`user_id`)
+        ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- 11. RETENTION POLICIES
+-- =============================================================================
+CREATE TABLE `retention_policies` (
+    `policy_id`           INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `policy_code`         VARCHAR(30)  NOT NULL,
+    `classification`      ENUM('Public', 'Internal', 'Confidential', 'Restricted') NOT NULL,
+    `retention_years`     TINYINT UNSIGNED NOT NULL,
+    `review_cadence_days` SMALLINT UNSIGNED NOT NULL,
+    `auto_archive`        TINYINT(1)   NOT NULL DEFAULT 1,
+    `compliance_status`   ENUM('Compliant', 'Review Required', 'Legal Hold Active') NOT NULL DEFAULT 'Compliant',
+    `last_audited_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`policy_id`),
+    UNIQUE KEY `uq_retention_policy_code` (`policy_code`),
+    UNIQUE KEY `uq_retention_classification` (`classification`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- 12. API RATE LIMITS (Sliding Fixed-Window Bucket Store)
+-- =============================================================================
+CREATE TABLE `api_rate_limits` (
+    `bucket_key`   CHAR(64)     NOT NULL,
+    `hit_count`    INT UNSIGNED NOT NULL DEFAULT 1,
+    `window_start` DATETIME     NOT NULL,
+    PRIMARY KEY (`bucket_key`),
+    KEY `idx_rate_window` (`window_start`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- BASELINE SEED: DEPARTMENTS & USERS (For full 28-doc + 240+ log seed, run scripts/seed_data.php)
 -- =============================================================================
 INSERT INTO `departments` (`department_id`, `department_code`, `department_name`, `description`) VALUES
 (1, 'IT',  'Information Technology',  'Enterprise infrastructure, cybersecurity, and application systems.'),
@@ -300,239 +424,58 @@ INSERT INTO `departments` (`department_id`, `department_code`, `department_name`
 (4, 'OPS', 'Operations',              'Core business operations, vendor logistics, and facilities.'),
 (5, 'LEG', 'Legal & Compliance',      'Contracts, regulatory compliance, risk governance, and internal audit.');
 
--- =============================================================================
--- SEED DATA: USERS (All passwords hashed with BCRYPT cost=12)
--- Credentials are documented in SETUP_AND_DEFENSE_GUIDE.md
--- =============================================================================
+INSERT INTO `retention_policies` (`policy_code`, `classification`, `retention_years`, `review_cadence_days`, `auto_archive`, `compliance_status`, `last_audited_at`) VALUES
+('RET-PUB-3Y',   'Public',       3,  365, 1, 'Compliant',         DATE_SUB(NOW(), INTERVAL 3 DAY)),
+('RET-INT-5Y',   'Internal',     5,  180, 1, 'Review Required',   DATE_SUB(NOW(), INTERVAL 3 DAY)),
+('RET-CONF-7Y',  'Confidential', 7,  90,  1, 'Review Required',   DATE_SUB(NOW(), INTERVAL 3 DAY)),
+('RET-REST-10Y', 'Restricted',   10, 60,  0, 'Legal Hold Active', DATE_SUB(NOW(), INTERVAL 3 DAY));
+
 INSERT INTO `users` (
     `user_id`, `employee_code`, `username`, `email`, `full_name`,
     `password_hash`, `role`, `department_id`, `account_status`,
     `failed_login_count`, `locked_until`, `last_login_at`, `last_login_ip`,
-    `must_change_password`, `password_changed_at`, `created_by`, `created_at`
+    `must_change_password`, `password_changed_at`, `mfa_enabled`, `mfa_method`, `mfa_enrolled_at`,
+    `created_by`, `created_at`
 ) VALUES
-(1, 'EMP-0001', 'admin',         'admin@securedocs.local',       'Marcus Vance',
+(1, 'EMP-0001', 'admin', 'marcus.vance@meridian-sec.internal', 'Marcus Vance',
  '$2y$12$NFQflmhAWddYua.kKOs8BOKc3enUAXtHFwTrDi79isGeAmViXpmEi',
- 'System Administrator', 1, 'Active', 0, NULL, '2026-12-14 08:30:00', '127.0.0.1', 0, '2026-10-01 09:00:00', NULL, '2026-01-05 08:00:00'),
-
-(2, 'EMP-0002', 'mgr.finance',   'elena.rojas@securedocs.local', 'Elena Rojas',
+ 'System Administrator', 1, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 30 MINUTE), '10.42.10.14', 0, DATE_SUB(NOW(), INTERVAL 42 DAY), 1, 'WebAuthn', DATE_SUB(NOW(), INTERVAL 120 DAY), NULL, DATE_SUB(NOW(), INTERVAL 320 DAY)),
+(2, 'EMP-0002', 'mgr.finance', 'elena.rojas@meridian-sec.internal', 'Elena Rojas',
  '$2y$12$yu6L2GF14jAQy7.naVgC0Oz96GfNlN.FOWrS0RT/hXcAgSJ2x1Dby',
- 'Department Manager',   3, 'Active', 0, NULL, '2026-12-14 09:05:00', '127.0.0.1', 0, '2026-10-03 10:15:00', 1, '2026-01-10 08:30:00'),
-
-(3, 'EMP-0003', 'mgr.hr',        'david.chen@securedocs.local',  'David Chen',
+ 'Department Manager', 3, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 65 MINUTE), '10.42.30.22', 0, DATE_SUB(NOW(), INTERVAL 40 DAY), 1, 'TOTP', DATE_SUB(NOW(), INTERVAL 115 DAY), 1, DATE_SUB(NOW(), INTERVAL 305 DAY)),
+(3, 'EMP-0003', 'mgr.hr', 'david.chen@meridian-sec.internal', 'David Chen',
  '$2y$12$z9UVcGNgh0BlwwrbdGTTc.ChXZk9X4sVeChIx/wLdsEmmQUGTOSvO',
- 'Department Manager',   2, 'Active', 0, NULL, '2026-12-13 14:22:00', '127.0.0.1', 0, '2026-10-04 11:00:00', 1, '2026-01-10 08:45:00'),
-
-(4, 'EMP-0004', 'officer.docs',  'nina.patel@securedocs.local',  'Nina Patel',
+ 'Department Manager', 2, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 8 HOUR), '10.42.20.18', 0, DATE_SUB(NOW(), INTERVAL 38 DAY), 1, 'TOTP', DATE_SUB(NOW(), INTERVAL 110 DAY), 1, DATE_SUB(NOW(), INTERVAL 305 DAY)),
+(4, 'EMP-0004', 'officer.docs', 'nina.patel@meridian-sec.internal', 'Nina Patel',
  '$2y$12$ugWip4eRuT6n6O2/7JxtmeAjK98b3MPvzYLL3y8Qeah.XlGahvvTK',
- 'Document Officer',     1, 'Active', 0, NULL, '2026-12-14 09:40:00', '127.0.0.1', 0, '2026-10-12 09:30:00', 1, '2026-01-12 09:00:00'),
-
-(5, 'EMP-0005', 'emp.alice',     'alice.santos@securedocs.local','Alice Santos',
+ 'Document Officer', 1, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 90 MINUTE), '10.42.10.31', 0, DATE_SUB(NOW(), INTERVAL 35 DAY), 1, 'HardwareKey', DATE_SUB(NOW(), INTERVAL 100 DAY), 1, DATE_SUB(NOW(), INTERVAL 290 DAY)),
+(5, 'EMP-0005', 'emp.alice', 'alice.santos@meridian-sec.internal', 'Alice Santos',
  '$2y$12$i/15Yr6CpBNbwq4n9O4EweZ1RSTXUAuV8JKLDxu1TYxe6qDNgoAVu',
- 'Employee',             3, 'Active', 0, NULL, '2026-12-14 10:00:00', '127.0.0.1', 0, '2026-10-15 14:00:00', 1, '2026-01-15 09:00:00'),
-
-(6, 'EMP-0006', 'emp.bob',       'bob.reyes@securedocs.local',   'Bob Reyes',
+ 'Employee', 3, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 2 HOUR), '10.42.30.45', 0, DATE_SUB(NOW(), INTERVAL 31 DAY), 1, 'TOTP', DATE_SUB(NOW(), INTERVAL 95 DAY), 1, DATE_SUB(NOW(), INTERVAL 280 DAY)),
+(6, 'EMP-0006', 'emp.bob', 'bob.reyes@meridian-sec.internal', 'Bob Reyes',
  '$2y$12$aQrDNKH1y.//OO/6TMYj/O5/wgfiGqWCe/FdSDUeJlMEtKRL3tx5u',
- 'Employee',             2, 'Active', 0, NULL, '2026-12-13 16:45:00', '127.0.0.1', 0, '2026-10-16 15:20:00', 1, '2026-01-15 09:15:00'),
-
-(7, 'EMP-0007', 'auditor.sec',   'sofia.lim@securedocs.local',   'Sofia Lim',
+ 'Employee', 2, 'Active', 1, NULL, DATE_SUB(NOW(), INTERVAL 5 HOUR), '10.42.20.53', 0, DATE_SUB(NOW(), INTERVAL 29 DAY), 0, 'None', NULL, 1, DATE_SUB(NOW(), INTERVAL 275 DAY)),
+(7, 'EMP-0007', 'auditor.sec', 'sofia.lim@meridian-sec.internal', 'Sofia Lim',
  '$2y$12$ZcJ3uMYQvpkfAKv07c89IeyaARTb7cYnnDHJCJjKgUC0CmtZdpcfu',
- 'Auditor',              5, 'Active', 0, NULL, '2026-12-14 10:15:00', '127.0.0.1', 0, '2026-10-20 08:45:00', 1, '2026-01-18 10:00:00'),
-
-(8, 'EMP-0008', 'inactive.user', 'carlos.m@securedocs.local',    'Carlos Mendoza',
+ 'Auditor', 5, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 45 MINUTE), '10.42.50.12', 0, DATE_SUB(NOW(), INTERVAL 26 DAY), 1, 'WebAuthn', DATE_SUB(NOW(), INTERVAL 90 DAY), 1, DATE_SUB(NOW(), INTERVAL 270 DAY)),
+(8, 'EMP-0008', 'inactive.user', 'carlos.mendoza@meridian-sec.internal', 'Carlos Mendoza',
  '$2y$12$/eA0SSEdaeGYuAIaYMRzeOHGRDjYHTEZGjemgJsynfEpx89y1Jg5O',
- 'Employee',             4, 'Inactive', 0, NULL, '2026-09-01 11:10:00', '127.0.0.1', 0, '2026-02-01 09:00:00', 1, '2026-01-20 10:00:00');
+ 'Employee', 4, 'Inactive', 0, NULL, DATE_SUB(NOW(), INTERVAL 92 DAY), '10.42.40.77', 0, DATE_SUB(NOW(), INTERVAL 210 DAY), 0, 'None', NULL, 1, DATE_SUB(NOW(), INTERVAL 265 DAY)),
+(9, 'EMP-0009', 'mgr.ops', 'michael.torres@meridian-sec.internal', 'Michael Torres',
+ '$2y$12$QNgcLMNRT.G6Dy1Ionxk5u9IWRsGM8i3ep6nyL.O2bRDeioiR.vy6',
+ 'Department Manager', 4, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 4 HOUR), '10.42.40.19', 0, DATE_SUB(NOW(), INTERVAL 24 DAY), 1, 'TOTP', DATE_SUB(NOW(), INTERVAL 80 DAY), 1, DATE_SUB(NOW(), INTERVAL 250 DAY)),
+(10, 'EMP-0010', 'emp.sarah', 'sarah.lin@meridian-sec.internal', 'Sarah Lin',
+ '$2y$12$EvjJPq2WRwClxaq8jFSL5uV.Mo4pL9tXi0XNVc5j6ZxBy5XV8iGaO',
+ 'Employee', 1, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 3 HOUR), '10.42.10.64', 0, DATE_SUB(NOW(), INTERVAL 22 DAY), 1, 'TOTP', DATE_SUB(NOW(), INTERVAL 75 DAY), 1, DATE_SUB(NOW(), INTERVAL 230 DAY)),
+(11, 'EMP-0011', 'emp.rachel', 'rachel.kim@meridian-sec.internal', 'Rachel Kim',
+ '$2y$12$nRPBJxU2rPwQGhwiaDI2fOqMEsjBrVr1EiljgWDra0mRau1vSwmK6',
+ 'Employee', 3, 'Locked', 5, DATE_ADD(NOW(), INTERVAL 2 HOUR), DATE_SUB(NOW(), INTERVAL 2 DAY), '10.42.30.88', 0, DATE_SUB(NOW(), INTERVAL 19 DAY), 0, 'None', NULL, 1, DATE_SUB(NOW(), INTERVAL 215 DAY)),
+(12, 'EMP-0012', 'emp.daniel', 'daniel.okafor@meridian-sec.internal', 'Daniel Okafor',
+ '$2y$12$X2NTWyRZehxNpuOkSP9hpO77XhJ/L3RtPuCHlgdeh3yG9TsLW/l/y',
+ 'Employee', 5, 'Active', 0, NULL, DATE_SUB(NOW(), INTERVAL 270 MINUTE), '10.42.50.39', 0, DATE_SUB(NOW(), INTERVAL 18 DAY), 1, 'TOTP', DATE_SUB(NOW(), INTERVAL 60 DAY), 1, DATE_SUB(NOW(), INTERVAL 200 DAY));
 
 -- =============================================================================
--- SEED DATA: DOCUMENTS (Real files stored in /securedocs/protected_storage/)
--- Hashes match exact SHA-256 digests computed from disk files.
--- =============================================================================
-INSERT INTO `documents` (
-    `document_id`, `document_code`, `title`, `description`, `category`,
-    `department_id`, `owner_user_id`, `uploaded_by`, `classification`,
-    `status`, `integrity_status`, `last_verified_at`, `last_verified_by`,
-    `current_version_label`, `original_filename`, `stored_filename`,
-    `mime_type`, `file_extension`, `file_size_bytes`, `file_hash`,
-    `is_soft_deleted`, `created_at`, `updated_at`
-) VALUES
-(1, 'DOC-2026-0001',
- 'Information Security Policy Handbook',
- 'Enterprise-wide baseline information security policy covering password standards, RBAC enforcement, session hygiene, SHA-256 file integrity, and incident reporting procedures.',
- 'Policies', 1, 4, 4, 'Public', 'Active', 'Verified', '2026-12-10 09:30:00', 4,
- 'v2.0', 'InfoSec_Policy_Handbook_v2.0.pdf', 'b2c3d4e5f60718293a4b5c6d7e8f0202.sdoc',
- 'application/pdf', 'pdf', 1357, '142c0c3ff6d5356133c22e121fda4b05b5373567804afda92b72c7117026819f',
- 0, '2026-01-15 09:00:00', '2026-11-01 10:30:00'),
-
-(2, 'DOC-2026-0002',
- 'Remote Work & Acceptable Use Guidelines',
- 'Standard guidelines for approved corporate devices, encrypted VPN usage, confidential document handling, and remote workspace security practices.',
- 'Policies', 2, 3, 4, 'Public', 'Active', 'Verified', '2026-12-10 09:35:00', 4,
- 'v1.0', 'Remote_Work_Acceptable_Use_2026.txt', 'c3d4e5f60718293a4b5c6d7e8f030303.sdoc',
- 'text/plain', 'txt', 534, '7c066f6bae5809efd2a4807f77a529afa0691b9c6440bb8918048579a47e625e',
- 0, '2026-02-12 11:00:00', '2026-02-12 11:00:00'),
-
-(3, 'DOC-2026-0003',
- 'Finance Q4 Closing Checklist',
- 'Internal operational checklist for Finance & Accounting personnel covering accounts payable reconciliation, payroll accruals, and ledger archiving.',
- 'Memos', 3, 2, 2, 'Internal', 'Active', 'Verified', '2026-12-11 13:10:00', 2,
- 'v1.0', 'Finance_Q4_Closing_Checklist.txt', 'd4e5f60718293a4b5c6d7e8f04040404.sdoc',
- 'text/plain', 'txt', 479, '87392251463211ea57423b59f068e5823d861d098b37bd6f5ee08206453abe2a',
- 0, '2026-11-18 14:20:00', '2026-11-18 14:20:00'),
-
-(4, 'DOC-2026-0004',
- 'IT Network Diagram & Firewall Spec',
- 'Internal network segmentation blueprint detailing workstation, application, and database VLANs along with edge ingress controls.',
- 'Technical', 1, 1, 4, 'Internal', 'Active', 'Verified', '2026-12-11 13:15:00', 4,
- 'v1.0', 'IT_Network_Firewall_Spec.pdf', 'e5f60718293a4b5c6d7e8f0505050505.sdoc',
- 'application/pdf', 'pdf', 1286, '5947e90a3e258c0262e59a126d9ccc56520c0ec31c2aa64a47db5da695b28e15',
- 0, '2026-03-22 10:15:00', '2026-03-22 10:15:00'),
-
-(5, 'DOC-2026-0005',
- 'Executive Compensation Review 2026',
- 'Confidential Finance Department compensation benchmark review prepared for executive board approval. Restricted to Finance management and system administrators.',
- 'Reports', 3, 2, 2, 'Confidential', 'Active', 'Verified', '2026-12-12 08:50:00', 2,
- 'v1.0', 'Executive_Compensation_Review_2026.pdf', 'f60718293a4b5c6d7e8f060606060606.sdoc',
- 'application/pdf', 'pdf', 1319, '34172c8a0843d68f6b13e85965c2ff3f257c747a2a77e96ec3979ecf72a37bcf',
- 0, '2026-11-25 16:00:00', '2026-11-25 16:00:00'),
-
-(6, 'DOC-2026-0006',
- 'HR Employee Disciplinary Protocol',
- 'Confidential Human Resources procedural manual for progressive corrective action, escalation reviews, and access revocation workflows.',
- 'Policies', 2, 3, 3, 'Confidential', 'Active', 'Verified', '2026-12-12 09:00:00', 3,
- 'v1.0', 'HR_Employee_Disciplinary_Protocol.txt', '0718293a4b5c6d7e8f07070707070707.sdoc',
- 'text/plain', 'txt', 553, 'c392cedf08239a79da4072347cd3e77d25fa69a5f19c6a48526ecde7cfc06600',
- 0, '2026-04-08 13:45:00', '2026-04-08 13:45:00'),
-
-(7, 'DOC-2026-0007',
- 'M&A Vendor Acquisition NDA',
- 'Restricted mutual non-disclosure agreement governing due diligence discussions between Meridian Holdings and Northstar Data Corp.',
- 'Contracts', 5, 1, 1, 'Restricted', 'Active', 'Verified', '2026-12-12 11:20:00', 1,
- 'v1.0', 'MA_Vendor_Acquisition_NDA.pdf', '18293a4b5c6d7e8f0808080808080808.sdoc',
- 'application/pdf', 'pdf', 1304, '186899ed50cca179b3fe132ef36c83da3fafa9548202300de776c44fccd17ece',
- 0, '2026-10-29 15:10:00', '2026-10-29 15:10:00'),
-
-(8, 'DOC-2026-0008',
- 'Zero-Trust Penetration Test Findings 2026',
- 'Restricted IT Security assessment summarizing verified security findings, mitigations, and tamper detection test notes.',
- 'Technical', 1, 4, 1, 'Restricted', 'Active', 'Verified', '2026-12-13 10:05:00', 4,
- 'v1.0', 'Zero_Trust_PenTest_Findings_2026.txt', '293a4b5c6d7e8f090909090909090909.sdoc',
- 'text/plain', 'txt', 588, 'a4d6ce3116ca5a437ed6d89dc0e50096972271174e943f8fe477a722dc37ecbc',
- 0, '2026-12-01 11:30:00', '2026-12-01 11:30:00');
-
--- =============================================================================
--- SEED DATA: DOCUMENT VERSIONS (DOC-2026-0001 has BOTH v1.0 and v2.0!)
--- =============================================================================
-INSERT INTO `document_versions` (
-    `version_id`, `document_id`, `version_number`, `version_major`, `version_minor`,
-    `original_filename`, `stored_filename`, `mime_type`, `file_extension`,
-    `file_size_bytes`, `file_hash`, `change_summary`, `uploaded_by`,
-    `is_latest`, `integrity_status`, `last_verified_at`, `created_at`
-) VALUES
-(1, 1, 'v1.0', 1, 0, 'InfoSec_Policy_Handbook_v1.0.pdf',   'a1b2c3d4e5f60718293a4b5c6d7e8f01.sdoc', 'application/pdf', 'pdf', 1353, 'd37e3cf2ef20807174689caf1df44d0869ba7ee49c19ba3f3014573b8155cc7b', 'Initial baseline security policy release (v1.0).', 4, 0, 'Verified', '2026-12-10 09:30:00', '2026-01-15 09:00:00'),
-(2, 1, 'v2.0', 2, 0, 'InfoSec_Policy_Handbook_v2.0.pdf',   'b2c3d4e5f60718293a4b5c6d7e8f0202.sdoc', 'application/pdf', 'pdf', 1357, '142c0c3ff6d5356133c22e121fda4b05b5373567804afda92b72c7117026819f', 'Upgraded password policy to 12+ chars, added 4-tier clearance & SHA-256 verification rules.', 4, 1, 'Verified', '2026-12-10 09:30:00', '2026-11-01 10:30:00'),
-(3, 2, 'v1.0', 1, 0, 'Remote_Work_Acceptable_Use_2026.txt','c3d4e5f60718293a4b5c6d7e8f030303.sdoc', 'text/plain',      'txt',  534, '7c066f6bae5809efd2a4807f77a529afa0691b9c6440bb8918048579a47e625e', 'Initial publication of 2026 remote work guidelines.', 4, 1, 'Verified', '2026-12-10 09:35:00', '2026-02-12 11:00:00'),
-(4, 3, 'v1.0', 1, 0, 'Finance_Q4_Closing_Checklist.txt',   'd4e5f60718293a4b5c6d7e8f04040404.sdoc', 'text/plain',      'txt',  479, '87392251463211ea57423b59f068e5823d861d098b37bd6f5ee08206453abe2a', 'Initial Q4 closing checklist for Finance team.', 2, 1, 'Verified', '2026-12-11 13:10:00', '2026-11-18 14:20:00'),
-(5, 4, 'v1.0', 1, 0, 'IT_Network_Firewall_Spec.pdf',       'e5f60718293a4b5c6d7e8f0505050505.sdoc', 'application/pdf', 'pdf', 1286, '5947e90a3e258c0262e59a126d9ccc56520c0ec31c2aa64a47db5da695b28e15', 'Initial network VLAN and firewall specification.', 4, 1, 'Verified', '2026-12-11 13:15:00', '2026-03-22 10:15:00'),
-(6, 5, 'v1.0', 1, 0, 'Executive_Compensation_Review_2026.pdf','f60718293a4b5c6d7e8f060606060606.sdoc','application/pdf','pdf', 1319, '34172c8a0843d68f6b13e85965c2ff3f257c747a2a77e96ec3979ecf72a37bcf', 'Confidential 2026 executive compensation benchmark.', 2, 1, 'Verified', '2026-12-12 08:50:00', '2026-11-25 16:00:00'),
-(7, 6, 'v1.0', 1, 0, 'HR_Employee_Disciplinary_Protocol.txt','0718293a4b5c6d7e8f07070707070707.sdoc','text/plain',    'txt',  553, 'c392cedf08239a79da4072347cd3e77d25fa69a5f19c6a48526ecde7cfc06600', 'Initial HR disciplinary escalation protocol.', 3, 1, 'Verified', '2026-12-12 09:00:00', '2026-04-08 13:45:00'),
-(8, 7, 'v1.0', 1, 0, 'MA_Vendor_Acquisition_NDA.pdf',      '18293a4b5c6d7e8f0808080808080808.sdoc', 'application/pdf', 'pdf', 1304, '186899ed50cca179b3fe132ef36c83da3fafa9548202300de776c44fccd17ece', 'Executed mutual NDA for vendor acquisition review.', 1, 1, 'Verified', '2026-12-12 11:20:00', '2026-10-29 15:10:00'),
-(9, 8, 'v1.0', 1, 0, 'Zero_Trust_PenTest_Findings_2026.txt','293a4b5c6d7e8f090909090909090909.sdoc','text/plain',     'txt',  588, 'a4d6ce3116ca5a437ed6d89dc0e50096972271174e943f8fe477a722dc37ecbc', 'Penetration test findings report and remediation verification.', 1, 1, 'Verified', '2026-12-13 10:05:00', '2026-12-01 11:30:00');
-
--- =============================================================================
--- SEED DATA: DOCUMENT PERMISSIONS (Explicit Restricted Document Assignments)
--- DOC 7 (NDA): Assigned to mgr.finance (2) and emp.alice (5). emp.bob (6) & officer.docs (4) DENIED.
--- DOC 8 (PenTest): Assigned to officer.docs (4) only. emp.alice (5) & emp.bob (6) DENIED.
--- =============================================================================
-INSERT INTO `document_permissions` (`document_id`, `user_id`, `can_view`, `can_download`, `granted_by`, `notes`, `expires_at`, `created_at`) VALUES
-(7, 2, 1, 1, 1, 'Finance due diligence lead authorized for NDA review.', '2027-06-30 23:59:59', '2026-10-29 15:20:00'),
-(7, 5, 1, 1, 1, 'Assigned financial analyst assisting M&A valuation.',   '2027-03-31 23:59:59', '2026-10-30 09:00:00'),
-(8, 4, 1, 1, 1, 'Primary Document Officer responsible for remediation archive.', NULL, '2026-12-01 11:45:00');
-
--- =============================================================================
--- SEED DATA: LOGIN ATTEMPTS
--- =============================================================================
-INSERT INTO `login_attempts` (`username`, `user_id`, `ip_address`, `user_agent`, `was_successful`, `failure_reason`, `attempted_at`) VALUES
-('admin',        1, '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 1, NULL, '2026-12-14 08:30:00'),
-('mgr.finance',  2, '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 1, NULL, '2026-12-14 09:05:00'),
-('officer.docs', 4, '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 1, NULL, '2026-12-14 09:40:00'),
-('emp.bob',      6, '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0, 'Invalid password', '2026-12-13 16:44:12'),
-('emp.bob',      6, '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 1, NULL, '2026-12-13 16:45:00'),
-('emp.alice',    5, '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 1, NULL, '2026-12-14 10:00:00'),
-('auditor.sec',  7, '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 1, NULL, '2026-12-14 10:15:00');
-
--- =============================================================================
--- SEED DATA: AUDIT LOGS (Historical Baseline Trail)
--- =============================================================================
-INSERT INTO `audit_logs` (
-    `user_id`, `username_snapshot`, `action_type`, `target_document_id`,
-    `target_user_id`, `description`, `ip_address`, `user_agent`, `severity`, `created_at`
-) VALUES
-(4, 'officer.docs', 'DOC_UPLOAD', 1, NULL,
- 'Uploaded initial document DOC-2026-0001 (Information Security Policy Handbook) v1.0 [Public]. SHA-256 recorded.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-01-15 09:00:00'),
-
-(4, 'officer.docs', 'DOC_VERSION_UPLOAD', 1, NULL,
- 'Uploaded revised version v2.0 for DOC-2026-0001. Previous version v1.0 preserved with intact hash.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-11-01 10:30:00'),
-
-(2, 'mgr.finance', 'DOC_UPLOAD', 5, NULL,
- 'Uploaded Confidential document DOC-2026-0005 (Executive Compensation Review 2026) v1.0.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-11-25 16:00:00'),
-
-(1, 'admin', 'DOC_UPLOAD', 7, NULL,
- 'Uploaded Restricted document DOC-2026-0007 (M&A Vendor Acquisition NDA) v1.0.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-10-29 15:10:00'),
-
-(1, 'admin', 'PERMISSION_GRANTED', 7, 2,
- 'Granted Restricted access (view/download) on DOC-2026-0007 to mgr.finance.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-10-29 15:20:00'),
-
-(1, 'admin', 'PERMISSION_GRANTED', 7, 5,
- 'Granted Restricted access (view/download) on DOC-2026-0007 to emp.alice.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-10-30 09:00:00'),
-
-(1, 'admin', 'DOC_UPLOAD', 8, NULL,
- 'Uploaded Restricted document DOC-2026-0008 (Zero-Trust Penetration Test Findings 2026) v1.0.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-12-01 11:30:00'),
-
-(1, 'admin', 'PERMISSION_GRANTED', 8, 4,
- 'Granted Restricted access (view/download) on DOC-2026-0008 to officer.docs.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-12-01 11:45:00'),
-
-(4, 'officer.docs', 'INTEGRITY_CHECK_PASS', 1, NULL,
- 'SHA-256 verification passed for DOC-2026-0001 (v2.0). File is intact.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-12-10 09:30:00'),
-
-(2, 'mgr.finance', 'INTEGRITY_CHECK_PASS', 5, NULL,
- 'SHA-256 verification passed for DOC-2026-0005 (v1.0). File is intact.',
- '127.0.0.1', 'Seed Initialization', 'INFO', '2026-12-12 08:50:00'),
-
-(6, 'emp.bob', 'LOGIN_FAILED', NULL, NULL,
- 'Failed login attempt for username "emp.bob" from IP 127.0.0.1 (Reason: Invalid password). Attempt 1/5.',
- '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'WARNING', '2026-12-13 16:44:12'),
-
-(6, 'emp.bob', 'LOGIN_SUCCESS', NULL, NULL,
- 'User emp.bob (Employee) authenticated successfully.',
- '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'INFO', '2026-12-13 16:45:00'),
-
-(1, 'admin', 'LOGIN_SUCCESS', NULL, NULL,
- 'User admin (System Administrator) authenticated successfully.',
- '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'INFO', '2026-12-14 08:30:00'),
-
-(2, 'mgr.finance', 'DOC_DOWNLOAD', 3, NULL,
- 'Downloaded DOC-2026-0003 (Finance Q4 Closing Checklist, v1.0) after passing RBAC and SHA-256 check.',
- '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'INFO', '2026-12-14 09:12:00'),
-
-(5, 'emp.alice', 'LOGIN_SUCCESS', NULL, NULL,
- 'User emp.alice (Employee) authenticated successfully.',
- '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'INFO', '2026-12-14 10:00:00'),
-
-(7, 'auditor.sec', 'LOGIN_SUCCESS', NULL, NULL,
- 'User auditor.sec (Auditor) authenticated successfully.',
- '127.0.0.1', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'INFO', '2026-12-14 10:15:00');
-
--- =============================================================================
--- DATABASE-LEVEL AUDIT LOG IMMUTABILITY TRIGGERS
--- Prevents silent tampering/deletion of audit history even via raw SQL queries.
+-- IMMUTABILITY TRIGGERS ON AUDIT LOGS
 -- =============================================================================
 DELIMITER $$
 

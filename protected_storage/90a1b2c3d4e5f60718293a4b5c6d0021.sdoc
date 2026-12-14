@@ -1,0 +1,3 @@
+document_code,metric_key,owner_id,classification,status,recorded_at
+DOC-2026-0021,control_baseline,2,Confidential,verified,2026-12-01
+DOC-2026-0021,quarterly_attestation,2,Confidential,approved,2026-12-10

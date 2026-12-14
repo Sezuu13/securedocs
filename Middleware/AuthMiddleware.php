@@ -117,6 +117,11 @@ function require_login(bool $updateActivity = true): array
         redirect_to('login.php?reason=inactive');
     }
 
+    if (!touch_and_validate_user_session(get_db(), (int) $user['user_id'], $updateActivity)) {
+        destroy_secure_session();
+        redirect_to('login.php?reason=revoked');
+    }
+
     if ($updateActivity) {
         $_SESSION['last_activity'] = time();
     }

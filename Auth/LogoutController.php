@@ -16,13 +16,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require_valid();
 
     if (is_logged_in()) {
+        $pdo = get_db();
+        $uid = (int) ($_SESSION['user_id'] ?? 0) ?: null;
+        mark_current_session_revoked($pdo, $uid);
         audit_log(
-            get_db(),
+            $pdo,
             'LOGOUT',
             sprintf('User %s signed out cleanly.', $_SESSION['username'] ?? 'unknown'),
             'INFO',
             null,
-            (int) ($_SESSION['user_id'] ?? 0) ?: null,
+            $uid,
             (string) ($_SESSION['username'] ?? 'unknown')
         );
     }
