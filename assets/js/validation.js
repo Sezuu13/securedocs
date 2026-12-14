@@ -384,7 +384,42 @@
         });
     }
 
+    /**
+     * Accessible Light/Dark Theme Switcher persisted in localStorage.
+     */
+    function applyTheme(theme) {
+        const isDark = theme === 'dark';
+        document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        const btn = document.getElementById('themeToggleBtn');
+        if (btn) {
+            btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+            btn.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+        }
+    }
+
+    function initThemeToggle() {
+        let saved = null;
+        try {
+            saved = window.localStorage.getItem('securedocs_theme');
+        } catch (_e) {}
+        const preferred = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        applyTheme(preferred);
+
+        const btn = document.getElementById('themeToggleBtn');
+        if (btn) {
+            btn.addEventListener('click', () => {
+                const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+                const next = current === 'dark' ? 'light' : 'dark';
+                applyTheme(next);
+                try {
+                    window.localStorage.setItem('securedocs_theme', next);
+                } catch (_e) {}
+            });
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        initThemeToggle();
         initMobileSidebar();
         initDismissibleAlerts();
         initConfirmForms();

@@ -39,5 +39,8 @@ declare(strict_types=1);
 
 <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 <script src="<?= e(app_url('assets/js/validation.js')) ?>" defer></script>
+<?php if (!empty($loadDashboardJs)): ?>
+<script src="<?= e(app_url('assets/js/dashboard.js')) ?>" defer></script>
+<?php endif; ?>
 </body>
 </html>

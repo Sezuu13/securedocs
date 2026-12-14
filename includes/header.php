@@ -36,7 +36,10 @@ if ($user !== null) {
       data-session-remaining="<?= e($remainingTimeout) ?>"
       data-session-warning="<?= e(SESSION_WARNING_SECONDS) ?>"
       data-keepalive-url="<?= e(app_url('keepalive.php')) ?>"
-      data-logout-url="<?= e(app_url('login.php?reason=timeout')) ?>">
+      data-logout-url="<?= e(app_url('login.php?reason=timeout')) ?>"
+      data-base-url="<?= e(BASE_URL) ?>">
+
+<a href="#mainContent" class="skip-link">Skip to main content</a>
 
 <div class="app-shell">
     <!-- Sidebar Navigation -->
@@ -149,6 +152,11 @@ if ($user !== null) {
             </div>
             <?php if ($user !== null): ?>
             <div class="topbar-right">
+                <button type="button" class="btn-icon-toggle" id="themeToggleBtn" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle light/dark theme">
+                    <span class="theme-icon-sun"><?= svg_icon('sun', 'icon-xs') ?></span>
+                    <span class="theme-icon-moon"><?= svg_icon('moon', 'icon-xs') ?></span>
+                    <span class="theme-label">Theme</span>
+                </button>
                 <div class="session-pill" title="Automatic inactivity session timeout">
                     <?= svg_icon('lock', 'icon-xs') ?>
                     <span id="sessionTimerDisplay">--:--</span>
@@ -159,7 +167,7 @@ if ($user !== null) {
             <?php endif; ?>
         </header>
 
-        <main class="content-area">
+        <main class="content-area" id="mainContent" tabindex="-1">
             <?php foreach ($flashMessages as $flash): ?>
                 <div class="alert alert-<?= e($flash['type']) ?>" role="alert">
                     <span class="alert-text"><?= e($flash['message']) ?></span>
