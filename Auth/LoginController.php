@@ -53,6 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sign In — <?= e(APP_NAME) ?></title>
+    <script src="<?= e(app_url('assets/js/theme-init.js')) ?>"></script>
     <link rel="stylesheet" href="<?= e(app_url('assets/css/style.css')) ?>">
 </head>
 <body class="auth-body">

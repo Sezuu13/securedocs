@@ -24,13 +24,15 @@ define('TABLE_AUDIT_SEVERITIES', ['INFO', 'WARNING', 'CRITICAL']);
 define('TABLE_AUDIT_ACTION_TYPES', [
     'LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED',
     'LOGOUT', 'SESSION_TIMEOUT', 'SESSION_REVOKED', 'PASSWORD_CHANGE',
+    'PROFILE_PHOTO_UPDATED',
     'USER_CREATED', 'USER_UPDATED', 'USER_STATUS_CHANGED', 'ROLE_CHANGED',
     'DOC_UPLOAD', 'DOC_UPLOAD_REJECTED', 'DOC_VIEW', 'DOC_DOWNLOAD',
     'DOC_UPDATE', 'DOC_VERSION_UPLOAD', 'DOC_ARCHIVE', 'DOC_RESTORE', 'DOC_DELETE',
-    'DOC_REVIEWED',
+    'DOC_REVIEWED', 'DOCUMENT_QUARANTINED',
     'PERMISSION_GRANTED', 'PERMISSION_REVOKED',
     'ACCESS_REQUEST_SUBMITTED', 'ACCESS_REQUEST_APPROVED', 'ACCESS_REQUEST_DENIED',
     'INTEGRITY_CHECK_PASS', 'INTEGRITY_TAMPER_DETECTED',
+    'INCIDENT_ACKNOWLEDGED', 'INCIDENT_ASSIGNED',
     'UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT',
     'REPORT_EXPORTED',
 ]);
@@ -82,7 +84,7 @@ function format_bytes(int $bytes): string
 }
 
 /**
- * Formats a MySQL DATETIME string cleanly for table cells.
+ * Formats a MySQL DATETIME string in standardized 24h UTC+8 format (e.g. "2026-12-14 20:14 UTC+8").
  */
 function format_datetime(?string $dt): string
 {
@@ -90,7 +92,23 @@ function format_datetime(?string $dt): string
         return '—';
     }
     $ts = strtotime($dt);
-    return $ts !== false ? date('M d, Y h:i A', $ts) : $dt;
+    if ($ts === false) {
+        return $dt;
+    }
+    $offset = date('P', $ts); // e.g. +08:00
+    $tzLabel = 'UTC' . preg_replace('/^([+-])0?(\d+):00$/', '$1$2', $offset);
+    return date('Y-m-d H:i', $ts) . ' ' . $tzLabel;
+}
+
+/**
+ * Renders a standardized timestamp span (monospace, nowrap).
+ */
+function format_timestamp_html(?string $dt): string
+{
+    if ($dt === null || $dt === '') {
+        return '<span class="ts-mono text-muted">—</span>';
+    }
+    return '<span class="ts-mono">' . e(format_datetime($dt)) . '</span>';
 }
 
 /**

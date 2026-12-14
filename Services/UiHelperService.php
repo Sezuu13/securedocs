@@ -139,5 +139,127 @@ function format_relative_time(?string $dt): string
     if ($diff < 604800) {
         return (int) floor($diff / 86400) . 'd ago';
     }
-    return date('M d, Y', $ts);
+    return date('Y-m-d H:i', $ts);
+}
+
+/**
+ * Reusable accessible badge component (fixed height 22px, icon + text, never color alone).
+ *
+ * @param string $kind One of: classification, status, integrity, severity, role, dept
+ * @param string $value Raw value (e.g. 'Restricted', 'CRITICAL', 'Verified', 'IT')
+ * @param string|null $label Optional display text override
+ */
+function render_badge(string $kind, string $value, ?string $label = null): string
+{
+    $text = $label ?? $value;
+    $kindClass = 'badge--' . preg_replace('/[^a-z]/', '', strtolower($kind));
+    $toneClass = 'badge-neutral';
+    $icon = 'file';
+
+    switch ($kind) {
+        case 'classification':
+            $toneClass = classification_badge_class($value);
+            $icon = match ($value) {
+                'Public'       => 'eye',
+                'Internal'     => 'file',
+                'Confidential' => 'lock',
+                'Restricted'   => 'shield',
+                default        => 'file',
+            };
+            break;
+        case 'integrity':
+            $toneClass = integrity_badge_class($value);
+            $icon = match ($value) {
+                'Verified'    => 'check',
+                'Compromised' => 'alert',
+                default       => 'clock',
+            };
+            break;
+        case 'severity':
+            $toneClass = severity_badge_class($value);
+            $icon = match ($value) {
+                'CRITICAL' => 'x_circle',
+                'WARNING'  => 'alert',
+                default    => 'check',
+            };
+            break;
+        case 'status':
+            $toneClass = status_badge_class($value);
+            $icon = match ($value) {
+                'Active'      => 'check',
+                'Locked'      => 'lock',
+                'Quarantined' => 'alert',
+                'Archived'    => 'archive',
+                'Deleted'     => 'trash',
+                default       => 'clock',
+            };
+            break;
+        case 'role':
+            $toneClass = 'badge-role';
+            $icon = match ($value) {
+                'System Administrator' => 'shield',
+                'Auditor'              => 'eye',
+                'Department Manager'   => 'users',
+                'Document Officer'     => 'check',
+                default                => 'user',
+            };
+            break;
+        case 'dept':
+            $toneClass = 'badge-dept';
+            $icon = 'table';
+            break;
+    }
+
+    return '<span class="badge ' . e($kindClass) . ' ' . e($toneClass) . '">'
+        . svg_icon($icon, 'icon-xs')
+        . '<span>' . e($text) . '</span>'
+        . '</span>';
+}
+
+/**
+ * Computes deterministic initials and color index (0..5) for avatar fallback.
+ *
+ * @return array{initials:string, palette_idx:int}
+ */
+function avatar_fallback_meta(string $fullName): array
+{
+    $parts = preg_split('/\s+/', trim($fullName)) ?: [];
+    $initials = '';
+    foreach (array_slice($parts, 0, 2) as $p) {
+        $initials .= strtoupper(substr($p, 0, 1));
+    }
+    if ($initials === '') {
+        $initials = 'SD';
+    }
+    $hash = crc32(strtolower(trim($fullName)));
+    return [
+        'initials'    => $initials,
+        'palette_idx' => (int) (abs($hash) % 6),
+    ];
+}
+
+/**
+ * Renders a circular user avatar (uploaded photo via authenticated avatar.php, or initials fallback).
+ *
+ * @param array<string, mixed> $user
+ */
+function render_user_avatar(array $user, string $sizeClass = 'avatar-sm'): string
+{
+    $name = (string) ($user['full_name'] ?? 'User');
+    $uid = (int) ($user['user_id'] ?? 0);
+    $avatarPath = (string) ($user['avatar_path'] ?? '');
+    $updatedAt = (string) ($user['avatar_updated_at'] ?? '');
+
+    if ($uid > 0 && $avatarPath !== '') {
+        $ver = $updatedAt !== '' ? (string) strtotime($updatedAt) : '1';
+        $src = app_url('avatar.php?u=' . $uid . '&v=' . urlencode($ver));
+        return '<span class="avatar-circle ' . e($sizeClass) . '">'
+            . '<img src="' . e($src) . '" alt="' . e($name) . '" class="avatar-img" loading="lazy">'
+            . '</span>';
+    }
+
+    $meta = avatar_fallback_meta($name);
+    return '<span class="avatar-circle ' . e($sizeClass) . ' avatar-tone-' . $meta['palette_idx'] . '" aria-hidden="true">'
+        . e($meta['initials'])
+        . '</span>';
 }

@@ -204,10 +204,24 @@ function fetch_vault_catalog(PDO $pdo, array $filters, array $user): array
             INNER JOIN users owner ON owner.user_id = d.owner_user_id
             INNER JOIN users uploader ON uploader.user_id = d.uploaded_by';
 
+    $sortMap = [
+        'title'          => 'd.title',
+        'dept'           => 'dept.department_code',
+        'classification' => 'd.classification',
+        'owner'          => 'owner.full_name',
+        'size'           => 'd.file_size_bytes',
+        'status'         => 'd.status',
+        'integrity'      => 'd.integrity_status',
+        'updated'        => 'd.updated_at',
+    ];
+    $sortKey = (string) ($filters['sort'] ?? 'updated');
+    $sortCol = $sortMap[$sortKey] ?? 'd.updated_at';
+    $sortDir = strtoupper((string) ($filters['dir'] ?? 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
+
     if (!empty($where)) {
         $sql .= ' WHERE ' . implode(' AND ', $where);
     }
-    $sql .= ' ORDER BY d.updated_at DESC, d.document_id DESC';
+    $sql .= " ORDER BY {$sortCol} {$sortDir}, d.document_id DESC";
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);

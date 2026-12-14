@@ -14,16 +14,54 @@ $currentUser = require_login();
 $pdo = get_db();
 
 $pageTitle = 'SHA-256 Integrity Verification';
-$pageSubtitle = 'Recalculate physical file hashes on disk and compare against recorded SHA-256 baselines.';
+$pageSubtitle = 'Recalculate cryptographic file digests and compare against recorded baselines.';
 $activeNav = 'integrity';
 
 $results = [];
-$canSeeStorageKeys = in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Auditor'], true);
+$isAdmin = ($currentUser['role'] === 'System Administrator');
+$canSeeFullHash = in_array($currentUser['role'], ['System Administrator', 'Auditor'], true);
+$canQuarantine = in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Department Manager'], true);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require_valid();
 
     $mode = (string) ($_POST['mode'] ?? 'single');
+
+    if ($mode === 'quarantine') {
+        $docId = isset($_POST['document_id']) && ctype_digit((string) $_POST['document_id']) ? (int) $_POST['document_id'] : 0;
+        $dStmt = $pdo->prepare('SELECT * FROM documents WHERE document_id = :id LIMIT 1');
+        $dStmt->execute([':id' => $docId]);
+        $doc = $dStmt->fetch();
+        if (!$doc || !$canQuarantine || !can_verify_integrity($pdo, $doc, $currentUser)) {
+            audit_log($pdo, 'UNAUTHORIZED_ACCESS_ATTEMPT', 'Blocked unauthorized quarantine attempt.', 'WARNING', $docId ?: null);
+            render_access_denied('Action Denied', 'You are not authorized to quarantine this document.');
+        }
+
+        $qStmt = $pdo->prepare('UPDATE documents SET status = "Archived", updated_at = NOW() WHERE document_id = :id');
+        $qStmt->execute([':id' => $docId]);
+        audit_log(
+            $pdo,
+            'DOCUMENT_QUARANTINED',
+            sprintf('Quarantined compromised document %s (%s) to prevent downloads.', $doc['document_code'], $doc['title']),
+            'CRITICAL',
+            $docId
+        );
+        flash_set('warning', sprintf('Document %s has been quarantined and downloads remain blocked.', $doc['document_code']));
+        redirect_to('documents/verify_integrity.php');
+    }
+
+    // Rate-limit integrity verification runs
+    $rate = rate_limit_check($pdo, 'integrity:' . (int) $currentUser['user_id'], 30, 60);
+    if (!$rate['allowed']) {
+        if (!empty($_POST['ajax'])) {
+            header('Content-Type: application/json; charset=utf-8');
+            http_response_code(429);
+            echo json_encode(['ok' => false, 'error' => 'Rate limit exceeded. Please wait before running more checks.']);
+            exit;
+        }
+        flash_set('error', 'Verification rate limit reached. Please wait a minute and try again.');
+        redirect_to('documents/verify_integrity.php');
+    }
 
     if ($mode === 'batch') {
         $selectedIds = $_POST['doc_ids'] ?? [];
@@ -84,6 +122,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $doc = $dStmt->fetch();
 
         if (!$doc) {
+            if (!empty($_POST['ajax'])) {
+                header('Content-Type: application/json; charset=utf-8');
+                http_response_code(404);
+                echo json_encode(['ok' => false, 'error' => 'Document not found.']);
+                exit;
+            }
             flash_set('error', 'Document not found.');
             redirect_to('documents/verify_integrity.php');
         }
@@ -114,6 +158,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $check = verify_version_integrity($pdo, $doc, $version, $currentUser, 'on-demand');
+        if (!empty($_POST['ajax'])) {
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode([
+                'ok'            => true,
+                'intact'        => (bool) $check['ok'],
+                'document_id'   => $docId,
+                'document_code' => $doc['document_code'],
+            ]);
+            exit;
+        }
+
         $results[] = [
             'document_id'     => $docId,
             'document_code'   => $doc['document_code'],
@@ -143,18 +198,36 @@ $listStmt = $pdo->query(
 );
 $allDocs = $listStmt->fetchAll();
 
+// Summary metrics across all visible/authorized documents
+$summaryTotal = 0;
+$summaryVerified = 0;
+$summaryCompromised = 0;
+$summaryUnverified = 0;
 $verifiableDocs = [];
 foreach ($allDocs as $d) {
-    if (can_verify_integrity($pdo, $d, $currentUser)) {
-        if ($focusDocId > 0 && (int) $d['document_id'] !== $focusDocId) {
-            continue;
-        }
-        if ($statusFilter !== '' && $d['integrity_status'] !== $statusFilter) {
-            continue;
-        }
-        $verifiableDocs[] = $d;
+    if (!can_verify_integrity($pdo, $d, $currentUser)) {
+        continue;
     }
+    $summaryTotal++;
+    if ($d['integrity_status'] === 'Verified') {
+        $summaryVerified++;
+    } elseif ($d['integrity_status'] === 'Compromised') {
+        $summaryCompromised++;
+    } else {
+        $summaryUnverified++;
+    }
+
+    if ($focusDocId > 0 && (int) $d['document_id'] !== $focusDocId) {
+        continue;
+    }
+    if ($statusFilter !== '' && $d['integrity_status'] !== $statusFilter) {
+        continue;
+    }
+    $verifiableDocs[] = $d;
 }
+
+$lastRunRow = $pdo->query('SELECT ran_at, run_type, total_checked FROM integrity_runs ORDER BY run_id DESC LIMIT 1')->fetch();
+$lastFullRunAt = $lastRunRow ? format_datetime((string) $lastRunRow['ran_at']) : 'Never';
 
 $passedCount = 0;
 $failedCount = 0;
@@ -178,8 +251,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($results)) {
     );
 }
 
+$pctVerified = $summaryTotal > 0 ? round(($summaryVerified / $summaryTotal) * 100, 1) : 0;
+$pctCompromised = $summaryTotal > 0 ? round(($summaryCompromised / $summaryTotal) * 100, 1) : 0;
+$pctUnverified = max(0, 100 - $pctVerified - $pctCompromised);
+
 include APP_ROOT . '/includes/header.php';
 ?>
+
+<!-- Integrity Summary Strip -->
+<section class="summary-strip" aria-label="Integrity Summary">
+    <div>
+        <div class="summary-metric-label">Total Documents</div>
+        <div class="summary-metric-value mono"><?= e($summaryTotal) ?></div>
+    </div>
+    <div>
+        <div class="summary-metric-label">Verified</div>
+        <div class="summary-metric-value mono text-success"><?= e($summaryVerified) ?></div>
+    </div>
+    <div>
+        <div class="summary-metric-label">Compromised</div>
+        <div class="summary-metric-value mono">
+            <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>"
+               class="summary-metric-link"
+               title="Filter table to compromised documents">
+                <?= e($summaryCompromised) ?>
+                <?php if ($summaryCompromised > 0): ?>
+                    <span class="text-xs">(Filter)</span>
+                <?php endif; ?>
+            </a>
+        </div>
+    </div>
+    <div>
+        <div class="summary-metric-label">Never Checked</div>
+        <div class="summary-metric-value mono text-muted"><?= e($summaryUnverified) ?></div>
+    </div>
+    <div>
+        <div class="summary-metric-label">Last Full Run</div>
+        <div class="ts-mono text-xs"><?= e($lastFullRunAt) ?></div>
+        <div class="stacked-bar mt-1" aria-label="Integrity distribution bar">
+            <span class="stacked-bar-seg--verified" data-bar-width="<?= e($pctVerified) ?>"></span>
+            <span class="stacked-bar-seg--compromised" data-bar-width="<?= e($pctCompromised) ?>"></span>
+            <span class="stacked-bar-seg--unverified" data-bar-width="<?= e($pctUnverified) ?>"></span>
+        </div>
+    </div>
+</section>
 
 <?php if (!empty($results)): ?>
 <section class="card <?= $failedCount > 0 ? 'card-danger-top' : '' ?>">
@@ -192,9 +307,7 @@ include APP_ROOT . '/includes/header.php';
                 <strong class="<?= $failedCount > 0 ? 'text-danger' : 'text-muted' ?>"><?= e($failedCount) ?> Compromised / Tampered</strong>
             </p>
         </div>
-        <span class="badge <?= $failedCount > 0 ? 'badge-compromised' : 'badge-verified' ?>">
-            <?= $failedCount > 0 ? 'INTEGRITY VIOLATION DETECTED' : 'ALL CHECKS VERIFIED (Intact)' ?>
-        </span>
+        <?= render_badge('integrity', $failedCount > 0 ? 'Compromised' : 'Verified', $failedCount > 0 ? 'INTEGRITY VIOLATION DETECTED' : 'ALL CHECKS VERIFIED') ?>
     </div>
 
     <?php foreach ($results as $res): ?>
@@ -202,14 +315,12 @@ include APP_ROOT . '/includes/header.php';
         <div class="callout <?= $ok ? 'callout-success' : 'callout-danger' ?>">
             <div class="card-header mb-2">
                 <div>
-                    <strong><?= e($res['document_code']) ?> — <?= e($res['title']) ?> (<?= e($res['version_number']) ?>)</strong>
-                    <?php if ($canSeeStorageKeys): ?>
-                        <span class="cell-sub mono">Storage file: protected_storage/<?= e($res['stored_filename']) ?></span>
+                    <strong><span class="doc-code-nowrap"><?= e($res['document_code']) ?></span> — <?= e($res['title']) ?> (<?= e($res['version_number']) ?>)</strong>
+                    <?php if ($isAdmin): ?>
+                        <span class="cell-sub mono">Storage key: <?= e($res['stored_filename']) ?></span>
                     <?php endif; ?>
                 </div>
-                <span class="badge <?= $ok ? 'badge-verified' : 'badge-compromised' ?>">
-                    <?= $ok ? 'VERIFIED (Intact)' : 'COMPROMISED / TAMPERED' ?>
-                </span>
+                <?= render_badge('integrity', $ok ? 'Verified' : 'Compromised', $ok ? 'VERIFIED' : 'COMPROMISED') ?>
             </div>
             <p class="text-sm mb-2"><?= e($res['check']['reason']) ?></p>
 
@@ -219,7 +330,7 @@ include APP_ROOT . '/includes/header.php';
                     <div class="hash-box"><?= e($res['check']['stored_hash']) ?></div>
                 </div>
                 <div>
-                    <div class="form-label">Recalculated Disk SHA-256</div>
+                    <div class="form-label">Recalculated SHA-256</div>
                     <div class="hash-box <?= $ok ? 'hash-box-success' : 'hash-box-danger' ?>">
                         <?= e($res['check']['current_hash'] ?? 'MISSING / UNREADABLE') ?>
                     </div>
@@ -227,8 +338,8 @@ include APP_ROOT . '/includes/header.php';
             </div>
             <p class="text-xs mt-2 mb-0">
                 Expected size: <span class="mono"><?= e(format_bytes($res['expected_size'])) ?></span> &middot;
-                Actual disk size: <span class="mono"><?= e($res['check']['file_size_actual'] !== null ? format_bytes($res['check']['file_size_actual']) : 'N/A') ?></span> &middot;
-                Checked: <?= e(format_datetime($res['check']['verified_at'])) ?>
+                Actual size: <span class="mono"><?= e($res['check']['file_size_actual'] !== null ? format_bytes($res['check']['file_size_actual']) : 'N/A') ?></span> &middot;
+                Checked: <?= format_timestamp_html($res['check']['verified_at']) ?>
             </p>
         </div>
     <?php endforeach; ?>
@@ -240,7 +351,7 @@ include APP_ROOT . '/includes/header.php';
         <div>
             <h2 class="card-title">Repository Integrity Console</h2>
             <p class="card-subtitle">
-                Every check reads the physical file from <code>protected_storage/</code>, computes <code>hash_file('sha256')</code>, and compares via constant-time <code>hash_equals()</code>.
+                Cryptographic SHA-256 verification compares each stored file against its baseline digest.
             </p>
         </div>
         <?php if ($focusDocId > 0 || $statusFilter !== ''): ?>
@@ -252,6 +363,7 @@ include APP_ROOT . '/includes/header.php';
         <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="pill-link <?= $statusFilter === '' ? 'is-active' : '' ?>">All Visible</a>
         <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>" class="pill-link <?= $statusFilter === 'Compromised' ? 'is-active' : '' ?>">Compromised Only</a>
         <a href="<?= e(app_url('documents/verify_integrity.php?status=Verified')) ?>" class="pill-link <?= $statusFilter === 'Verified' ? 'is-active' : '' ?>">Verified Only</a>
+        <a href="<?= e(app_url('documents/verify_integrity.php?status=Unverified')) ?>" class="pill-link <?= $statusFilter === 'Unverified' ? 'is-active' : '' ?>">Never Checked</a>
     </div>
 
     <form method="post" action="<?= e(app_url('documents/verify_integrity.php')) ?>" id="batchVerifyForm">
@@ -259,62 +371,107 @@ include APP_ROOT . '/includes/header.php';
         <input type="hidden" name="mode" value="batch">
 
         <div class="btn-row mb-3">
-            <button type="submit" class="btn btn-primary btn-sm">
-                <?= svg_icon('check', 'icon-xs') ?> Verify Selected / All Visible Documents
+            <button type="submit"
+                    class="btn btn-primary btn-sm"
+                    id="verifyActionBtn"
+                    data-selection-label
+                    data-empty-label="Verify all visible"
+                    data-selected-label="Verify {n} selected"
+                    data-verify-url="<?= e(app_url('documents/verify_integrity.php')) ?>">
+                <?= svg_icon('check', 'icon-xs') ?> Verify all visible
             </button>
-            <span class="text-xs text-muted">Tip: Leave checkboxes blank to verify all listed documents at once.</span>
+            <div id="verifyProgressWrap" class="btn-row is-hidden" aria-live="polite">
+                <span id="verifyProgressText" class="text-xs mono">0 of 0</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="verifyCancelBtn">Cancel</button>
+            </div>
         </div>
 
-        <div class="table-wrap">
-            <table class="data-table">
+        <div class="table-wrap table-wrap--sticky-first">
+            <table class="data-table data-table--responsive data-table--sticky">
                 <thead>
                     <tr>
-                        <th><input type="checkbox" data-select-all=".verify-cb" aria-label="Select all documents"></th>
-                        <th>Document</th>
-                        <th>Dept / Tier</th>
-                        <th>Version</th>
-                        <th>Stored SHA-256 Prefix</th>
-                        <?php if ($canSeeStorageKeys): ?>
-                            <th>Storage Filename</th>
+                        <th scope="col" class="col-check">
+                            <input type="checkbox" data-select-all=".verify-cb" aria-label="Select all documents">
+                        </th>
+                        <th scope="col">Document</th>
+                        <th scope="col">Department</th>
+                        <th scope="col">Classification</th>
+                        <th scope="col" style="width:90px;">Version</th>
+                        <th scope="col" style="width:185px;">SHA-256 Digest</th>
+                        <?php if ($isAdmin): ?>
+                            <th scope="col">Storage Key</th>
                         <?php endif; ?>
-                        <th>Status</th>
-                        <th>Last Checked</th>
-                        <th>Quick Action</th>
+                        <th scope="col" style="width:130px;">Status</th>
+                        <th scope="col" style="width:190px;">Last Checked</th>
+                        <th scope="col" class="col-actions-fixed">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                 <?php if (empty($verifiableDocs)): ?>
-                    <tr><td colspan="<?= $canSeeStorageKeys ? '9' : '8' ?>" class="empty-state">No documents available for verification.</td></tr>
+                    <tr><td colspan="<?= $isAdmin ? '10' : '9' ?>" class="empty-state">No documents available for verification.</td></tr>
                 <?php else: ?>
                     <?php foreach ($verifiableDocs as $doc): ?>
-                        <tr class="<?= $doc['integrity_status'] === 'Compromised' ? 'row-compromised' : '' ?>">
-                            <td><input type="checkbox" name="doc_ids[]" value="<?= e($doc['document_id']) ?>" class="verify-cb" aria-label="Select <?= e($doc['document_code']) ?>"></td>
-                            <td>
+                        <?php
+                        $isComp = $doc['integrity_status'] === 'Compromised';
+                        $auditLink = can_view_audit_logs($currentUser)
+                            ? app_url('admin/audit_logs.php?q=' . urlencode($doc['document_code']))
+                            : app_url('documents/activity.php?q=' . urlencode($doc['document_code']));
+                        ?>
+                        <tr class="<?= $isComp ? 'row-compromised' : '' ?>">
+                            <td class="col-check" data-label="Select">
+                                <input type="checkbox" name="doc_ids[]" value="<?= e($doc['document_id']) ?>" class="verify-cb" aria-label="Select <?= e($doc['document_code']) ?>">
+                            </td>
+                            <td data-label="Document">
                                 <a href="<?= e(app_url('documents/view.php?id=' . $doc['document_id'])) ?>" class="doc-title-link"><?= e($doc['title']) ?></a>
-                                <span class="cell-sub mono"><?= e($doc['document_code']) ?></span>
+                                <span class="cell-sub doc-code-nowrap"><?= e($doc['document_code']) ?></span>
                             </td>
-                            <td>
-                                <span class="badge badge-dept"><?= e($doc['department_code']) ?></span>
-                                <span class="badge <?= e(classification_badge_class($doc['classification'])) ?>"><?= e($doc['classification']) ?></span>
+                            <td data-label="Department"><?= render_badge('dept', (string) $doc['department_code']) ?></td>
+                            <td data-label="Classification"><?= render_badge('classification', (string) $doc['classification']) ?></td>
+                            <td data-label="Version" class="ts-mono"><?= e($doc['current_version_label']) ?></td>
+                            <td data-label="SHA-256 Digest">
+                                <div class="btn-row" style="gap:4px;">
+                                    <span class="ts-mono text-xs"
+                                          <?= $canSeeFullHash ? 'title="' . e($doc['file_hash']) . '"' : '' ?>>
+                                        <?= e(substr($doc['file_hash'], 0, 12)) ?>&hellip;
+                                    </span>
+                                    <?php if ($canSeeFullHash): ?>
+                                        <button type="button"
+                                                class="btn btn-ghost btn-sm btn-icon"
+                                                data-copy-text="<?= e($doc['file_hash']) ?>"
+                                                title="Copy full SHA-256 digest"
+                                                aria-label="Copy SHA-256 digest for <?= e($doc['document_code']) ?>">
+                                            <?= svg_icon('copy', 'icon-xs') ?>
+                                        </button>
+                                    <?php endif; ?>
+                                </div>
                             </td>
-                            <td class="mono"><?= e($doc['current_version_label']) ?></td>
-                            <td class="mono text-xs" title="<?= e($doc['file_hash']) ?>"><?= e(substr($doc['file_hash'], 0, 18)) ?>&hellip;</td>
-                            <?php if ($canSeeStorageKeys): ?>
-                                <td class="mono text-xs"><?= e($doc['stored_filename']) ?></td>
+                            <?php if ($isAdmin): ?>
+                                <td data-label="Storage Key" class="ts-mono text-xs"><?= e($doc['stored_filename']) ?></td>
                             <?php endif; ?>
-                            <td>
-                                <span class="badge <?= e(integrity_badge_class($doc['integrity_status'])) ?>">
-                                    <?= $doc['integrity_status'] === 'Compromised' ? 'COMPROMISED / TAMPERED' : ($doc['integrity_status'] === 'Verified' ? 'VERIFIED (Intact)' : 'Unverified') ?>
+                            <td data-label="Status">
+                                <?= render_badge('integrity', (string) $doc['integrity_status'], $isComp ? 'COMPROMISED' : ($doc['integrity_status'] === 'Verified' ? 'VERIFIED' : 'Unverified')) ?>
+                            </td>
+                            <td data-label="Last Checked">
+                                <?= format_timestamp_html($doc['last_verified_at']) ?>
+                                <span class="cell-sub">
+                                    <?= $doc['verifier_name'] ? 'by ' . e($doc['verifier_name']) : '—' ?>
                                 </span>
                             </td>
-                            <td class="text-xs">
-                                <?= e(format_datetime($doc['last_verified_at'])) ?>
-                                <?php if ($doc['verifier_name']): ?>
-                                    <span class="cell-sub">by <?= e($doc['verifier_name']) ?></span>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <a href="<?= e(app_url('documents/versions.php?id=' . $doc['document_id'])) ?>" class="btn btn-secondary btn-sm">Versions</a>
+                            <td data-label="Actions" class="col-actions-fixed">
+                                <div class="table-actions" style="justify-content:flex-end;">
+                                    <?php if ($isComp): ?>
+                                        <?php if ($canQuarantine && $doc['status'] !== 'Archived'): ?>
+                                            <button type="submit"
+                                                    form="quarantineForm_<?= e($doc['document_id']) ?>"
+                                                    class="btn btn-danger btn-sm">
+                                                Quarantine
+                                            </button>
+                                        <?php endif; ?>
+                                        <a href="<?= e($auditLink) ?>" class="btn btn-secondary btn-sm">Audit Trail</a>
+                                    <?php else: ?>
+                                        <a href="<?= e(app_url('documents/versions.php?id=' . $doc['document_id'])) ?>" class="btn btn-secondary btn-sm">Versions</a>
+                                    <?php endif; ?>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -323,6 +480,14 @@ include APP_ROOT . '/includes/header.php';
             </table>
         </div>
     </form>
+
+    <?php foreach ($verifiableDocs as $doc): if ($doc['integrity_status'] === 'Compromised' && $canQuarantine && $doc['status'] !== 'Archived'): ?>
+        <form method="post" action="<?= e(app_url('documents/verify_integrity.php')) ?>" id="quarantineForm_<?= e($doc['document_id']) ?>" data-confirm="Quarantine <?= e($doc['document_code']) ?>? Downloads will remain blocked until a clean version is restored.">
+            <?= csrf_field() ?>
+            <input type="hidden" name="mode" value="quarantine">
+            <input type="hidden" name="document_id" value="<?= e($doc['document_id']) ?>">
+        </form>
+    <?php endif; endforeach; ?>
 </section>
 
 <?php include APP_ROOT . '/includes/footer.php'; ?>

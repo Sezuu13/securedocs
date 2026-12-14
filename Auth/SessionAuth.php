@@ -67,19 +67,36 @@ function current_user(): ?array
     }
 
     $pdo = get_db();
-    $stmt = $pdo->prepare(
-        'SELECT u.user_id, u.employee_code, u.username, u.email, u.full_name,
-                u.role, u.department_id, u.account_status, u.last_login_at,
-                u.last_login_ip, u.password_changed_at, u.must_change_password,
-                u.mfa_enabled, u.mfa_method, u.mfa_enrolled_at,
-                d.department_code, d.department_name
-         FROM users u
-         INNER JOIN departments d ON d.department_id = u.department_id
-         WHERE u.user_id = :user_id
-         LIMIT 1'
-    );
-    $stmt->execute([':user_id' => (int) $_SESSION['user_id']]);
-    $row = $stmt->fetch();
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT u.user_id, u.employee_code, u.username, u.email, u.full_name,
+                    u.role, u.department_id, u.account_status, u.last_login_at,
+                    u.last_login_ip, u.password_changed_at, u.must_change_password,
+                    u.mfa_enabled, u.mfa_method, u.mfa_enrolled_at,
+                    u.avatar_path, u.avatar_updated_at, u.theme_preference,
+                    d.department_code, d.department_name
+             FROM users u
+             INNER JOIN departments d ON d.department_id = u.department_id
+             WHERE u.user_id = :user_id
+             LIMIT 1'
+        );
+        $stmt->execute([':user_id' => (int) $_SESSION['user_id']]);
+        $row = $stmt->fetch();
+    } catch (Throwable $e) {
+        $stmt = $pdo->prepare(
+            'SELECT u.user_id, u.employee_code, u.username, u.email, u.full_name,
+                    u.role, u.department_id, u.account_status, u.last_login_at,
+                    u.last_login_ip, u.password_changed_at, u.must_change_password,
+                    u.mfa_enabled, u.mfa_method, u.mfa_enrolled_at,
+                    d.department_code, d.department_name
+             FROM users u
+             INNER JOIN departments d ON d.department_id = u.department_id
+             WHERE u.user_id = :user_id
+             LIMIT 1'
+        );
+        $stmt->execute([':user_id' => (int) $_SESSION['user_id']]);
+        $row = $stmt->fetch();
+    }
 
     if (!$row || $row['account_status'] !== 'Active') {
         $cached = true;

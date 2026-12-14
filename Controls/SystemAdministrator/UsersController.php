@@ -13,8 +13,48 @@ if (!defined('SECUREDOCS_LOADED')) {
 $currentUser = require_role(['System Administrator']);
 $pdo = get_db();
 
+// Live username / email uniqueness check endpoint for Create User form
+if (isset($_GET['check_unique'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $field = (string) ($_GET['field'] ?? '');
+    $value = strtolower(trim((string) ($_GET['value'] ?? '')));
+    if (!in_array($field, ['username', 'email'], true) || $value === '') {
+        echo json_encode(['available' => false]);
+        exit;
+    }
+    $col = $field === 'username' ? 'username' : 'email';
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE {$col} = :val");
+    $stmt->execute([':val' => $value]);
+    echo json_encode(['available' => ((int) $stmt->fetchColumn() === 0)]);
+    exit;
+}
+
+/**
+ * Generates a cryptographically random 16-char temporary password meeting all policy rules.
+ */
+function generate_temp_password(): string
+{
+    $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    $lower = 'abcdefghijkmnopqrstuvwxyz';
+    $digit = '23456789';
+    $spec  = '!@#$%^&*';
+    $all   = $upper . $lower . $digit . $spec;
+
+    $chars = [
+        $upper[random_int(0, strlen($upper) - 1)],
+        $lower[random_int(0, strlen($lower) - 1)],
+        $digit[random_int(0, strlen($digit) - 1)],
+        $spec[random_int(0, strlen($spec) - 1)],
+    ];
+    for ($i = 4; $i < 16; $i++) {
+        $chars[] = $all[random_int(0, strlen($all) - 1)];
+    }
+    shuffle($chars);
+    return implode('', $chars);
+}
+
 $pageTitle = 'User & Account Management';
-$pageSubtitle = 'Create accounts, assign RBAC roles, unlock locked accounts, and manage activation status.';
+$pageSubtitle = 'Create accounts, manage departments and RBAC roles, unlock accounts, and enforce access hygiene.';
 $activeNav = 'users';
 
 $departments = fetch_departments($pdo);
@@ -25,14 +65,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string) ($_POST['action'] ?? '');
 
     if ($action === 'create_user') {
-        $fullName   = trim((string) ($_POST['full_name'] ?? ''));
-        $username   = strtolower(trim((string) ($_POST['username'] ?? '')));
-        $email      = strtolower(trim((string) ($_POST['email'] ?? '')));
-        $empCode    = strtoupper(trim((string) ($_POST['employee_code'] ?? '')));
-        $role       = (string) ($_POST['role'] ?? '');
-        $deptId     = isset($_POST['department_id']) && ctype_digit((string) $_POST['department_id']) ? (int) $_POST['department_id'] : 0;
-        $password   = (string) ($_POST['password'] ?? '');
-        $mustChange = isset($_POST['must_change_password']) ? 1 : 0;
+        $fullName = trim((string) ($_POST['full_name'] ?? ''));
+        $username = strtolower(trim((string) ($_POST['username'] ?? '')));
+        $email    = strtolower(trim((string) ($_POST['email'] ?? '')));
+        $empCode  = strtoupper(trim((string) ($_POST['employee_code'] ?? '')));
+        $role     = (string) ($_POST['role'] ?? '');
+        $deptId   = isset($_POST['department_id']) && ctype_digit((string) $_POST['department_id']) ? (int) $_POST['department_id'] : 0;
 
         if ($fullName === '' || mb_strlen($fullName) < 2 || mb_strlen($fullName) > 120) {
             $errors[] = 'Full name must be between 2 and 120 characters.';
@@ -44,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Please provide a valid email address.';
         }
         if (preg_match('/^[A-Z0-9-]{3,20}$/', $empCode) !== 1) {
-            $errors[] = 'Employee code must be 3–20 uppercase alphanumeric characters/hyphens (e.g., EMP-0009).';
+            $errors[] = 'Employee code must be 3–20 uppercase alphanumeric characters/hyphens (e.g., EMP-0013).';
         }
         if (!in_array($role, ROLES, true)) {
             $errors[] = 'Invalid RBAC role selected.';
@@ -56,8 +94,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Selected department does not exist.';
         }
 
-        $errors = array_merge($errors, validate_password_strength($password, $username));
-
         if (empty($errors)) {
             $dupChk = $pdo->prepare('SELECT COUNT(*) FROM users WHERE username = :u OR email = :e OR employee_code = :c');
             $dupChk->execute([':u' => $username, ':e' => $email, ':c' => $empCode]);
@@ -67,6 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (empty($errors)) {
+            $tempPassword = generate_temp_password();
             $ins = $pdo->prepare(
                 'INSERT INTO users (
                     employee_code, username, email, full_name, password_hash,
@@ -74,27 +111,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     password_changed_at, created_by
                 ) VALUES (
                     :code, :username, :email, :full_name, :hash,
-                    :role, :dept_id, "Active", :must_change,
+                    :role, :dept_id, "Active", 1,
                     NOW(), :created_by
                 )'
             );
             $ins->execute([
-                ':code'        => $empCode,
-                ':username'    => $username,
-                ':email'       => $email,
-                ':full_name'   => $fullName,
-                ':hash'        => hash_user_password($password),
-                ':role'        => $role,
-                ':dept_id'     => $deptId,
-                ':must_change' => $mustChange,
-                ':created_by'  => (int) $currentUser['user_id'],
+                ':code'       => $empCode,
+                ':username'   => $username,
+                ':email'      => $email,
+                ':full_name'  => $fullName,
+                ':hash'       => hash_user_password($tempPassword),
+                ':role'       => $role,
+                ':dept_id'    => $deptId,
+                ':created_by' => (int) $currentUser['user_id'],
             ]);
             $newUserId = (int) $pdo->lastInsertId();
 
             audit_log(
                 $pdo,
                 'USER_CREATED',
-                sprintf('Created user account "%s" (%s) with role "%s" in dept #%d.', $username, $fullName, $role, $deptId),
+                sprintf('Created user account "%s" (%s) with role "%s" in dept #%d (forced password change on first login).', $username, $fullName, $role, $deptId),
                 'INFO',
                 null,
                 (int) $currentUser['user_id'],
@@ -102,15 +138,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $newUserId
             );
 
-            flash_set('success', sprintf('Account "%s" created successfully.', $username));
+            flash_set('success', sprintf('Account "%s" created. One-time temporary password: %s (user must change it at first login).', $username, $tempPassword));
             redirect_to('admin/users.php');
         }
     } elseif ($action === 'update_user') {
-        $targetId = isset($_POST['user_id']) && ctype_digit((string) $_POST['user_id']) ? (int) $_POST['user_id'] : 0;
-        $fullName = trim((string) ($_POST['full_name'] ?? ''));
-        $email    = strtolower(trim((string) ($_POST['email'] ?? '')));
-        $role     = (string) ($_POST['role'] ?? '');
-        $deptId   = isset($_POST['department_id']) && ctype_digit((string) $_POST['department_id']) ? (int) $_POST['department_id'] : 0;
+        $targetId   = isset($_POST['user_id']) && ctype_digit((string) $_POST['user_id']) ? (int) $_POST['user_id'] : 0;
+        $fullName   = trim((string) ($_POST['full_name'] ?? ''));
+        $email      = strtolower(trim((string) ($_POST['email'] ?? '')));
+        $role       = (string) ($_POST['role'] ?? '');
+        $deptId     = isset($_POST['department_id']) && ctype_digit((string) $_POST['department_id']) ? (int) $_POST['department_id'] : 0;
+        $deptReason = trim((string) ($_POST['dept_change_reason'] ?? ''));
 
         $tStmt = $pdo->prepare('SELECT * FROM users WHERE user_id = :id LIMIT 1');
         $tStmt->execute([':id' => $targetId]);
@@ -120,9 +157,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Target user not found.';
         } elseif ($targetId === (int) $currentUser['user_id'] && $role !== 'System Administrator') {
             $errors[] = 'Safety guard: you cannot demote your own System Administrator account.';
-        } elseif ($fullName === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || !in_array($role, ROLES, true)) {
+        } elseif ($target['role'] === 'System Administrator' && $role !== 'System Administrator') {
+            $admCnt = (int) $pdo->query('SELECT COUNT(*) FROM users WHERE role = "System Administrator" AND account_status = "Active"')->fetchColumn();
+            if ($admCnt <= 1) {
+                $errors[] = 'Safety guard: cannot demote the last remaining active System Administrator.';
+            }
+        }
+
+        if ($target && (int) $target['department_id'] !== $deptId && $deptReason === '') {
+            $errors[] = 'A reason is required when changing a user\'s department.';
+        }
+
+        if (empty($errors) && ($fullName === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || !in_array($role, ROLES, true))) {
             $errors[] = 'Invalid user profile fields submitted.';
-        } else {
+        }
+
+        if (empty($errors) && $target) {
             $dup = $pdo->prepare('SELECT COUNT(*) FROM users WHERE email = :e AND user_id != :id');
             $dup->execute([':e' => $email, ':id' => $targetId]);
             if ((int) $dup->fetchColumn() > 0) {
@@ -150,11 +200,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         (string) $currentUser['username'],
                         $targetId
                     );
-                } else {
+                }
+                if ((int) $target['department_id'] !== $deptId) {
                     audit_log(
                         $pdo,
                         'USER_UPDATED',
-                        sprintf('Updated profile/department details for "%s".', $target['username']),
+                        sprintf('Changed department for "%s" from dept #%d to dept #%d. Reason: %s', $target['username'], (int) $target['department_id'], $deptId, $deptReason),
+                        'INFO',
+                        null,
+                        (int) $currentUser['user_id'],
+                        (string) $currentUser['username'],
+                        $targetId
+                    );
+                } elseif ($target['role'] === $role) {
+                    audit_log(
+                        $pdo,
+                        'USER_UPDATED',
+                        sprintf('Updated profile details for "%s".', $target['username']),
                         'INFO',
                         null,
                         (int) $currentUser['user_id'],
@@ -195,6 +257,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'toggle_status') {
         $targetId  = isset($_POST['user_id']) && ctype_digit((string) $_POST['user_id']) ? (int) $_POST['user_id'] : 0;
         $newStatus = (string) ($_POST['new_status'] ?? '');
+        $reason    = trim((string) ($_POST['reason'] ?? ''));
 
         if ($targetId === (int) $currentUser['user_id']) {
             flash_set('error', 'Safety guard: you cannot deactivate or lock your own active administrator account.');
@@ -205,11 +268,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect_to('admin/users.php');
         }
 
-        $tStmt = $pdo->prepare('SELECT user_id, username, account_status FROM users WHERE user_id = :id LIMIT 1');
+        $tStmt = $pdo->prepare('SELECT user_id, username, role, account_status FROM users WHERE user_id = :id LIMIT 1');
         $tStmt->execute([':id' => $targetId]);
         $target = $tStmt->fetch();
 
         if ($target) {
+            if ($target['role'] === 'System Administrator' && $newStatus !== 'Active') {
+                $admCnt = (int) $pdo->query('SELECT COUNT(*) FROM users WHERE role = "System Administrator" AND account_status = "Active"')->fetchColumn();
+                if ($admCnt <= 1) {
+                    flash_set('error', 'Safety guard: cannot deactivate the last remaining active System Administrator.');
+                    redirect_to('admin/users.php');
+                }
+            }
+            if ($newStatus === 'Inactive' && $reason === '') {
+                flash_set('error', 'A reason is required to deactivate an account.');
+                redirect_to('admin/users.php');
+            }
+
             $upd = $pdo->prepare(
                 'UPDATE users
                  SET account_status = :status,
@@ -227,7 +302,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log(
                 $pdo,
                 'USER_STATUS_CHANGED',
-                sprintf('Changed account status for "%s" from %s to %s.', $target['username'], $target['account_status'], $newStatus),
+                sprintf(
+                    'Changed account status for "%s" from %s to %s.%s',
+                    $target['username'],
+                    $target['account_status'],
+                    $newStatus,
+                    $reason !== '' ? ' Reason: ' . $reason : ''
+                ),
                 $newStatus === 'Active' ? 'INFO' : 'WARNING',
                 null,
                 (int) $currentUser['user_id'],
@@ -239,8 +320,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect_to('admin/users.php');
     } elseif ($action === 'reset_password') {
         $targetId = isset($_POST['user_id']) && ctype_digit((string) $_POST['user_id']) ? (int) $_POST['user_id'] : 0;
-        $tempPw   = (string) ($_POST['temp_password'] ?? '');
-
         $tStmt = $pdo->prepare('SELECT user_id, username FROM users WHERE user_id = :id LIMIT 1');
         $tStmt->execute([':id' => $targetId]);
         $target = $tStmt->fetch();
@@ -248,6 +327,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$target) {
             $errors[] = 'Target user not found.';
         } else {
+            $tempPw = trim((string) ($_POST['temp_password'] ?? ''));
+            if ($tempPw === '') {
+                $tempPw = generate_temp_password();
+            }
             $pwErrs = validate_password_strength($tempPw, (string) $target['username']);
             if (!empty($pwErrs)) {
                 $errors = array_merge($errors, $pwErrs);
@@ -272,30 +355,97 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     (string) $currentUser['username'],
                     $targetId
                 );
-                flash_set('success', sprintf('Temporary password set for "%s". User must change it on next sign-in.', $target['username']));
+                flash_set('success', sprintf('Temporary password set for "%s": %s (must be changed on next sign-in).', $target['username'], $tempPw));
                 redirect_to('admin/users.php');
             }
         }
     }
 }
 
-$users = fetch_all_users_with_departments($pdo);
+$allUsers = fetch_all_users_with_departments($pdo);
 
-$counts = ['total' => count($users), 'Active' => 0, 'Inactive' => 0, 'Locked' => 0];
-foreach ($users as $u) {
-    $counts[$u['account_status']] = ($counts[$u['account_status']] ?? 0) + 1;
+// KPI counts and department breakdown across all accounts
+$counts = ['total' => count($allUsers), 'Active' => 0, 'Inactive' => 0, 'Locked' => 0];
+$deptCounts = [];
+foreach ($departments as $d) {
+    $deptCounts[(int) $d['department_id']] = ['code' => $d['department_code'], 'name' => $d['department_name'], 'count' => 0];
 }
+foreach ($allUsers as $u) {
+    $counts[$u['account_status']] = ($counts[$u['account_status']] ?? 0) + 1;
+    $did = (int) $u['department_id'];
+    if (isset($deptCounts[$did])) {
+        $deptCounts[$did]['count']++;
+    }
+}
+
+// Filters, search, sort, pagination
+$search       = trim((string) ($_GET['q'] ?? ''));
+$roleFilter   = (string) ($_GET['role'] ?? '');
+$deptFilter   = isset($_GET['department_id']) && ctype_digit((string) $_GET['department_id']) ? (int) $_GET['department_id'] : 0;
+$statusFilter = (string) ($_GET['status'] ?? '');
+$sort         = (string) ($_GET['sort'] ?? 'status');
+$dir          = strtolower((string) ($_GET['dir'] ?? 'asc')) === 'desc' ? 'desc' : 'asc';
+$perPage      = 25;
+$page         = isset($_GET['page']) && ctype_digit((string) $_GET['page']) ? max(1, (int) $_GET['page']) : 1;
+
+if (!in_array($roleFilter, ROLES, true)) $roleFilter = '';
+if (!in_array($statusFilter, ACCOUNT_STATUSES, true)) $statusFilter = '';
+
+$filteredUsers = array_values(array_filter($allUsers, static function (array $u) use ($search, $roleFilter, $deptFilter, $statusFilter): bool {
+    if ($roleFilter !== '' && $u['role'] !== $roleFilter) return false;
+    if ($deptFilter > 0 && (int) $u['department_id'] !== $deptFilter) return false;
+    if ($statusFilter !== '' && $u['account_status'] !== $statusFilter) return false;
+    if ($search !== '') {
+        $needle = strtolower($search);
+        $hay = strtolower($u['full_name'] . ' ' . $u['username'] . ' ' . $u['employee_code'] . ' ' . $u['email']);
+        if (!str_contains($hay, $needle)) return false;
+    }
+    return true;
+}));
+
+usort($filteredUsers, static function (array $a, array $b) use ($sort, $dir): int {
+    $cmp = match ($sort) {
+        'name'       => strcasecmp((string) $a['full_name'], (string) $b['full_name']),
+        'role'       => strcasecmp((string) $a['role'], (string) $b['role']),
+        'dept'       => strcasecmp((string) $a['department_code'], (string) $b['department_code']),
+        'attempts'   => ((int) $a['failed_login_count']) <=> ((int) $b['failed_login_count']),
+        'last_login' => strcmp((string) ($a['last_login_at'] ?? ''), (string) ($b['last_login_at'] ?? '')),
+        'pw_age'     => strcmp((string) ($a['password_changed_at'] ?? ''), (string) ($b['password_changed_at'] ?? '')),
+        default      => (($a['account_status'] === 'Locked' ? 0 : 1) <=> ($b['account_status'] === 'Locked' ? 0 : 1)) ?: ((int) $a['user_id'] <=> (int) $b['user_id']),
+    };
+    return $dir === 'desc' ? -$cmp : $cmp;
+});
+
+$totalFiltered = count($filteredUsers);
+$totalPages = max(1, (int) ceil($totalFiltered / $perPage));
+if ($page > $totalPages) $page = $totalPages;
+$offset = ($page - 1) * $perPage;
+$users = array_slice($filteredUsers, $offset, $perPage);
 
 $editUser = null;
 if (isset($_GET['edit']) && ctype_digit((string) $_GET['edit'])) {
     $editId = (int) $_GET['edit'];
-    foreach ($users as $u) {
+    foreach ($allUsers as $u) {
         if ((int) $u['user_id'] === $editId) {
             $editUser = $u;
             break;
         }
     }
 }
+
+$baseQuery = [
+    'q'             => $search,
+    'role'          => $roleFilter,
+    'department_id' => $deptFilter ?: '',
+    'status'        => $statusFilter,
+    'sort'          => $sort,
+    'dir'           => $dir,
+];
+
+$sortLink = static function (string $col) use ($baseQuery, $sort, $dir): string {
+    $nextDir = ($sort === $col && $dir === 'asc') ? 'desc' : 'asc';
+    return app_url('admin/users.php?' . http_build_query(array_merge($baseQuery, ['sort' => $col, 'dir' => $nextDir, 'page' => 1])));
+};
 
 include APP_ROOT . '/includes/header.php';
 ?>
@@ -324,10 +474,22 @@ include APP_ROOT . '/includes/header.php';
     </div>
     <div class="stat-card">
         <div>
-            <div class="stat-label">Deactivated</div>
-            <div class="stat-value"><?= e($counts['Inactive']) ?></div>
+            <div class="stat-label">Accounts by Department</div>
+            <div class="bar-list mt-2">
+                <?php $maxDept = max(1, max(array_column($deptCounts, 'count'))); ?>
+                <?php foreach ($deptCounts as $dc): ?>
+                    <div class="bar-row">
+                        <div class="bar-label">
+                            <span class="mono"><?= e($dc['code']) ?></span>
+                            <span class="mono"><?= e($dc['count']) ?></span>
+                        </div>
+                        <div class="bar-track">
+                            <div class="bar-fill bar-fill-internal" data-bar-width="<?= e(round(($dc['count'] / $maxDept) * 100, 1)) ?>"></div>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
         </div>
-        <div class="stat-icon stat-icon-amber"><?= svg_icon('alert', 'icon-md') ?></div>
     </div>
 </section>
 
@@ -348,86 +510,189 @@ include APP_ROOT . '/includes/header.php';
     <div class="card-header">
         <div>
             <h2 class="card-title">Enterprise User Directory</h2>
-            <p class="card-subtitle">Locked accounts display remaining lockout timestamps and can be unlocked immediately.</p>
+            <p class="card-subtitle">Locked accounts display live remaining lockout time and can be unlocked with an audited confirmation.</p>
         </div>
         <button type="button" class="btn btn-primary btn-sm" data-toggle-target="createUserPanel">
             + Create New Account
         </button>
     </div>
 
-    <div class="table-wrap">
-        <table class="data-table">
+    <form method="get" action="<?= e(app_url('admin/users.php')) ?>" class="filter-bar">
+        <div class="filter-field filter-field-lg">
+            <label for="user_q">Search Name, Username, Employee Code, or Email</label>
+            <input type="text" id="user_q" name="q" class="form-control" value="<?= e($search) ?>" placeholder="e.g., Rachel, EMP-0011, @meridian-sec" data-debounced-search>
+        </div>
+        <div class="filter-field">
+            <label for="user_role">Role</label>
+            <select id="user_role" name="role" class="form-control" data-auto-submit>
+                <option value="">All Roles</option>
+                <?php foreach (ROLES as $r): ?>
+                    <option value="<?= e($r) ?>" <?= $roleFilter === $r ? 'selected' : '' ?>><?= e($r) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="user_dept">Department</label>
+            <select id="user_dept" name="department_id" class="form-control" data-auto-submit>
+                <option value="0">All Departments</option>
+                <?php foreach ($departments as $d): ?>
+                    <option value="<?= e($d['department_id']) ?>" <?= $deptFilter === (int) $d['department_id'] ? 'selected' : '' ?>>
+                        <?= e($d['department_code'] . ' — ' . $d['department_name']) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="user_status">Status</label>
+            <select id="user_status" name="status" class="form-control" data-auto-submit>
+                <option value="">All Statuses</option>
+                <?php foreach (ACCOUNT_STATUSES as $st): ?>
+                    <option value="<?= e($st) ?>" <?= $statusFilter === $st ? 'selected' : '' ?>><?= e($st) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="btn-row">
+            <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+            <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-secondary btn-sm">Reset</a>
+        </div>
+    </form>
+
+    <div class="text-xs text-muted mb-2" aria-live="polite">
+        Showing <strong class="mono"><?= e($totalFiltered > 0 ? ($offset + 1) : 0) ?>–<?= e(min($offset + $perPage, $totalFiltered)) ?></strong> of <strong class="mono"><?= e($totalFiltered) ?></strong> accounts
+    </div>
+
+    <div class="table-wrap table-wrap--sticky-first">
+        <table class="data-table data-table--responsive data-table--sticky">
             <thead>
                 <tr>
-                    <th>User</th>
-                    <th>Role</th>
-                    <th>Department</th>
-                    <th>Status</th>
-                    <th>Failed Attempts</th>
-                    <th>Last Login</th>
-                    <th>Actions</th>
+                    <th scope="col"><a href="<?= e($sortLink('name')) ?>" class="sort-btn">User</a></th>
+                    <th scope="col"><a href="<?= e($sortLink('role')) ?>" class="sort-btn">Role</a></th>
+                    <th scope="col"><a href="<?= e($sortLink('dept')) ?>" class="sort-btn">Department</a></th>
+                    <th scope="col">MFA</th>
+                    <th scope="col"><a href="<?= e($sortLink('status')) ?>" class="sort-btn">Status</a></th>
+                    <th scope="col"><a href="<?= e($sortLink('attempts')) ?>" class="sort-btn">Failed Attempts</a></th>
+                    <th scope="col"><a href="<?= e($sortLink('pw_age')) ?>" class="sort-btn">Password Age</a></th>
+                    <th scope="col"><a href="<?= e($sortLink('last_login')) ?>" class="sort-btn">Last Activity</a></th>
+                    <th scope="col" class="col-actions-fixed">Actions</th>
                 </tr>
             </thead>
             <tbody>
-            <?php foreach ($users as $u): ?>
-                <tr class="<?= $u['account_status'] === 'Locked' ? 'row-compromised' : '' ?>">
-                    <td>
-                        <strong><?= e($u['full_name']) ?></strong>
-                        <span class="cell-sub mono"><?= e($u['username']) ?> &middot; <?= e($u['employee_code']) ?> &middot; <?= e($u['email']) ?></span>
-                    </td>
-                    <td><span class="badge badge-role"><?= e($u['role']) ?></span></td>
-                    <td><span class="badge badge-dept"><?= e($u['department_code']) ?></span></td>
-                    <td>
-                        <span class="badge <?= e(status_badge_class($u['account_status'])) ?>"><?= e($u['account_status']) ?></span>
-                        <?php if ($u['account_status'] === 'Locked' && $u['locked_until']): ?>
-                            <span class="cell-sub text-xs">until <?= e(format_datetime($u['locked_until'])) ?></span>
-                        <?php endif; ?>
-                    </td>
-                    <td class="mono"><?= e($u['failed_login_count']) ?> / <?= e(MAX_LOGIN_ATTEMPTS) ?></td>
-                    <td class="text-xs">
-                        <?= e(format_datetime($u['last_login_at'])) ?>
-                        <?php if ($u['last_login_ip']): ?>
-                            <span class="cell-sub mono"><?= e($u['last_login_ip']) ?></span>
-                        <?php endif; ?>
-                    </td>
-                    <td>
-                        <div class="table-actions">
-                            <a href="<?= e(app_url('admin/users.php?edit=' . $u['user_id'])) ?>" class="btn btn-secondary btn-sm">Edit</a>
-                            <?php if ($u['account_status'] === 'Locked'): ?>
-                                <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form">
-                                    <?= csrf_field() ?>
-                                    <input type="hidden" name="action" value="unlock_user">
-                                    <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
-                                    <button type="submit" class="btn btn-success btn-sm">Unlock</button>
-                                </form>
+            <?php if (empty($users)): ?>
+                <tr><td colspan="9" class="empty-state">No user accounts matched your filter criteria.</td></tr>
+            <?php else: ?>
+                <?php foreach ($users as $u): ?>
+                    <?php
+                    $isLocked = $u['account_status'] === 'Locked';
+                    $attempts = (int) $u['failed_login_count'];
+                    $meterClass = $attempts >= 5 ? 'attempt-meter--crit' : ($attempts >= 3 ? 'attempt-meter--warn' : '');
+                    $meterPct = min(100, (int) round(($attempts / MAX_LOGIN_ATTEMPTS) * 100));
+                    $pwDays = $u['password_changed_at'] ? (int) floor((time() - strtotime((string) $u['password_changed_at'])) / 86400) : null;
+                    ?>
+                    <tr class="<?= $isLocked ? 'row-locked' : '' ?>">
+                        <td data-label="User">
+                            <div class="btn-row" style="gap:10px;flex-wrap:nowrap;">
+                                <?= render_user_avatar($u, 'avatar-sm') ?>
+                                <div>
+                                    <strong><?= e($u['full_name']) ?></strong>
+                                    <span class="cell-sub mono"><?= e($u['username']) ?> &middot; <?= e($u['employee_code']) ?> &middot; <?= e($u['email']) ?></span>
+                                </div>
+                            </div>
+                        </td>
+                        <td data-label="Role"><?= render_badge('role', (string) $u['role']) ?></td>
+                        <td data-label="Department"><?= render_badge('dept', (string) $u['department_code']) ?></td>
+                        <td data-label="MFA">
+                            <?php if ((int) $u['mfa_enabled'] === 1): ?>
+                                <?= render_badge('status', 'Active', (string) ($u['mfa_method'] ?: 'MFA')) ?>
+                            <?php else: ?>
+                                <?= render_badge('status', 'Archived', 'Off') ?>
                             <?php endif; ?>
-                            <?php if ((int) $u['user_id'] !== (int) $currentUser['user_id']): ?>
-                                <?php if ($u['account_status'] === 'Active'): ?>
+                        </td>
+                        <td data-label="Status">
+                            <?= render_badge('status', (string) $u['account_status']) ?>
+                            <?php if ($isLocked && $u['locked_until']): ?>
+                                <span class="cell-sub ts-mono" data-lock-until="<?= e(strtotime((string) $u['locked_until'])) ?>">
+                                    until <?= e(format_datetime($u['locked_until'])) ?>
+                                </span>
+                            <?php endif; ?>
+                        </td>
+                        <td data-label="Failed Attempts">
+                            <span class="attempt-meter <?= e($meterClass) ?>">
+                                <span class="attempt-meter-bar" aria-hidden="true">
+                                    <span class="attempt-meter-fill" data-bar-width="<?= e($meterPct) ?>"></span>
+                                </span>
+                                <span><?= e($attempts) ?>/<?= e(MAX_LOGIN_ATTEMPTS) ?></span>
+                            </span>
+                        </td>
+                        <td data-label="Password Age" class="ts-mono text-xs">
+                            <?php if ($pwDays === null): ?>
+                                Never
+                            <?php elseif ($pwDays > 90): ?>
+                                <span class="text-warning"><?= e($pwDays) ?>d</span>
+                            <?php else: ?>
+                                <?= e($pwDays) ?>d
+                            <?php endif; ?>
+                        </td>
+                        <td data-label="Last Activity">
+                            <?= format_timestamp_html($u['last_login_at']) ?>
+                            <?php if ($u['last_login_ip']): ?>
+                                <span class="cell-sub ts-mono"><?= e(mask_ip_address($u['last_login_ip'], (string) $currentUser['role'])) ?></span>
+                            <?php endif; ?>
+                        </td>
+                        <td data-label="Actions" class="col-actions-fixed">
+                            <div class="table-actions" style="justify-content:flex-end;">
+                                <a href="<?= e(app_url('admin/users.php?edit=' . $u['user_id'])) ?>" class="btn btn-secondary btn-sm">Edit</a>
+                                <?php if ($isLocked): ?>
                                     <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form"
-                                          data-confirm="Deactivate account <?= e($u['username']) ?>? They will be blocked from signing in immediately.">
+                                          data-confirm="Unlock account <?= e($u['username']) ?> and reset failed attempts?">
                                         <?= csrf_field() ?>
-                                        <input type="hidden" name="action" value="toggle_status">
+                                        <input type="hidden" name="action" value="unlock_user">
                                         <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
-                                        <input type="hidden" name="new_status" value="Inactive">
-                                        <button type="submit" class="btn btn-danger btn-sm">Deactivate</button>
-                                    </form>
-                                <?php elseif ($u['account_status'] === 'Inactive'): ?>
-                                    <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form">
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="action" value="toggle_status">
-                                        <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
-                                        <input type="hidden" name="new_status" value="Active">
-                                        <button type="submit" class="btn btn-success btn-sm">Activate</button>
+                                        <button type="submit" class="btn btn-success btn-sm">Unlock</button>
                                     </form>
                                 <?php endif; ?>
-                            <?php endif; ?>
-                        </div>
-                    </td>
-                </tr>
-            <?php endforeach; ?>
+                                <?php if ((int) $u['user_id'] !== (int) $currentUser['user_id']): ?>
+                                    <?php if ($u['account_status'] === 'Active'): ?>
+                                        <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form"
+                                              data-prompt-reason="Enter reason for deactivating <?= e($u['username']) ?>:">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="toggle_status">
+                                            <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
+                                            <input type="hidden" name="new_status" value="Inactive">
+                                            <input type="hidden" name="reason" value="">
+                                            <button type="submit" class="btn btn-danger btn-sm">Deactivate</button>
+                                        </form>
+                                    <?php elseif ($u['account_status'] === 'Inactive'): ?>
+                                        <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="action" value="toggle_status">
+                                            <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
+                                            <input type="hidden" name="new_status" value="Active">
+                                            <button type="submit" class="btn btn-success btn-sm">Activate</button>
+                                        </form>
+                                    <?php endif; ?>
+                                <?php endif; ?>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            <?php endif; ?>
             </tbody>
         </table>
     </div>
+
+    <?php if ($totalPages > 1): ?>
+        <div class="table-footer">
+            <span class="table-meta">Page <?= e($page) ?> of <?= e($totalPages) ?></span>
+            <div class="pagination-controls">
+                <?php if ($page > 1): ?>
+                    <a href="<?= e(app_url('admin/users.php?' . http_build_query(array_merge($baseQuery, ['page' => $page - 1])))) ?>" class="btn btn-secondary btn-sm">Previous</a>
+                <?php endif; ?>
+                <?php if ($page < $totalPages): ?>
+                    <a href="<?= e(app_url('admin/users.php?' . http_build_query(array_merge($baseQuery, ['page' => $page + 1])))) ?>" class="btn btn-secondary btn-sm">Next</a>
+                <?php endif; ?>
+            </div>
+        </div>
+    <?php endif; ?>
 </section>
 
 <?php if ($editUser !== null): ?>
@@ -470,6 +735,10 @@ include APP_ROOT . '/includes/header.php';
                     </select>
                 </div>
             </div>
+            <div class="form-group">
+                <label class="form-label" for="dept_change_reason">Department Change Reason (required if changing department)</label>
+                <input type="text" id="dept_change_reason" name="dept_change_reason" class="form-control" maxlength="250" placeholder="e.g., Internal transfer approved by HR">
+            </div>
             <button type="submit" class="btn btn-primary">Save Account Updates</button>
         </form>
     </section>
@@ -478,15 +747,14 @@ include APP_ROOT . '/includes/header.php';
         <div class="card-header">
             <h2 class="card-title">Reset Password for <?= e($editUser['username']) ?></h2>
         </div>
-        <p class="text-sm text-muted">Assigns a strong temporary password and forces the user to change it upon next login.</p>
+        <p class="text-sm text-muted">Generates a strong temporary password server-side (or uses a custom one) and forces a change upon next login.</p>
         <form method="post" action="<?= e(app_url('admin/users.php')) ?>" autocomplete="off">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="reset_password">
             <input type="hidden" name="user_id" value="<?= e($editUser['user_id']) ?>">
             <div class="form-group">
-                <label class="form-label" for="temp_password">New Temporary Password</label>
-                <input type="password" id="temp_password" name="temp_password" class="form-control" minlength="<?= e(PASSWORD_MIN_LENGTH) ?>" required>
-                <p class="form-hint">Min 12 chars with uppercase, lowercase, digit, and special character.</p>
+                <label class="form-label" for="temp_password">Custom Temporary Password (leave blank to auto-generate)</label>
+                <input type="password" id="temp_password" name="temp_password" class="form-control" minlength="<?= e(PASSWORD_MIN_LENGTH) ?>">
             </div>
             <button type="submit" class="btn btn-warning">Set Temporary Password</button>
         </form>
@@ -498,7 +766,7 @@ include APP_ROOT . '/includes/header.php';
     <div class="card-header">
         <div>
             <h2 class="card-title">Create New Enterprise Account</h2>
-            <p class="card-subtitle">All passwords are stored exclusively as BCRYPT cost-12 hashes.</p>
+            <p class="card-subtitle">A strong one-time temporary password is generated server-side and forced to change on first login.</p>
         </div>
     </div>
     <form method="post" action="<?= e(app_url('admin/users.php')) ?>" autocomplete="off">
@@ -512,15 +780,19 @@ include APP_ROOT . '/includes/header.php';
             </div>
             <div class="form-group">
                 <label class="form-label" for="new_emp_code">Employee Code <span class="required-mark">*</span></label>
-                <input type="text" id="new_emp_code" name="employee_code" class="form-control" maxlength="20" placeholder="EMP-0009" required>
+                <input type="text" id="new_emp_code" name="employee_code" class="form-control" maxlength="20" placeholder="EMP-0013" required>
             </div>
             <div class="form-group">
                 <label class="form-label" for="new_username">Username <span class="required-mark">*</span></label>
-                <input type="text" id="new_username" name="username" class="form-control" maxlength="50" placeholder="j.dela.cruz" required>
+                <input type="text" id="new_username" name="username" class="form-control" maxlength="50" placeholder="j.dela.cruz"
+                       data-unique-check="<?= e(app_url('admin/users.php?check_unique=1&field=username')) ?>" required>
+                <span class="form-hint" id="usernameUniqueMsg"></span>
             </div>
             <div class="form-group">
                 <label class="form-label" for="new_email">Email Address <span class="required-mark">*</span></label>
-                <input type="email" id="new_email" name="email" class="form-control" maxlength="120" required>
+                <input type="email" id="new_email" name="email" class="form-control" maxlength="120"
+                       data-unique-check="<?= e(app_url('admin/users.php?check_unique=1&field=email')) ?>" required>
+                <span class="form-hint" id="emailUniqueMsg"></span>
             </div>
             <div class="form-group">
                 <label class="form-label" for="new_role">Assigned Role <span class="required-mark">*</span></label>
@@ -537,30 +809,6 @@ include APP_ROOT . '/includes/header.php';
                         <option value="<?= e($d['department_id']) ?>"><?= e($d['department_code'] . ' — ' . $d['department_name']) ?></option>
                     <?php endforeach; ?>
                 </select>
-            </div>
-            <div class="form-group form-group-full">
-                <label class="form-label" for="create_password">Initial Password <span class="required-mark">*</span></label>
-                <input type="password"
-                       id="create_password"
-                       name="password"
-                       class="form-control"
-                       data-strength-meter="createPwStrength"
-                       minlength="<?= e(PASSWORD_MIN_LENGTH) ?>"
-                       required>
-                <div class="strength-meter"><div id="createPwStrength" class="strength-bar"></div></div>
-                <ul class="policy-list" data-policy-for="create_password">
-                    <li data-rule="length">At least <?= e(PASSWORD_MIN_LENGTH) ?> characters</li>
-                    <li data-rule="upper">One uppercase letter</li>
-                    <li data-rule="lower">One lowercase letter</li>
-                    <li data-rule="number">One number</li>
-                    <li data-rule="special">One special character</li>
-                </ul>
-            </div>
-            <div class="form-group form-group-full">
-                <label class="checkbox-row">
-                    <input type="checkbox" name="must_change_password" value="1" checked>
-                    <span>Require user to change password on first sign-in</span>
-                </label>
             </div>
         </div>
         <button type="submit" class="btn btn-primary">Create User Account</button>

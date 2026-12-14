@@ -14,7 +14,7 @@ $currentUser = require_login();
 $pdo = get_db();
 
 $pageTitle = 'Document Vault';
-$pageSubtitle = 'Search, filter, and access confidential organizational records by clearance level.';
+$pageSubtitle = 'Search, filter, and access organizational records by clearance level.';
 $activeNav = 'documents';
 
 $search         = trim((string) ($_GET['q'] ?? ''));
@@ -24,6 +24,10 @@ $departmentId   = isset($_GET['department_id']) && ctype_digit((string) $_GET['d
 $fileType       = strtolower(ltrim(trim((string) ($_GET['file_type'] ?? '')), '.'));
 $statusFilter   = (string) ($_GET['status'] ?? 'Active');
 $tab            = (string) ($_GET['tab'] ?? 'authorized');
+$sort           = (string) ($_GET['sort'] ?? 'updated');
+$dir            = strtolower((string) ($_GET['dir'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+$perPage        = isset($_GET['per_page']) && in_array((int) $_GET['per_page'], [25, 50, 100], true) ? (int) $_GET['per_page'] : 25;
+$page           = isset($_GET['page']) && ctype_digit((string) $_GET['page']) ? max(1, (int) $_GET['page']) : 1;
 
 if (!in_array($category, CATEGORIES, true)) {
     $category = '';
@@ -41,8 +45,16 @@ if (!in_array($statusFilter, $allowedStatuses, true)) {
 if (!in_array($tab, ['authorized', 'locked'], true)) {
     $tab = 'authorized';
 }
+if (!in_array($sort, ['title', 'dept', 'classification', 'owner', 'size', 'status', 'integrity', 'updated'], true)) {
+    $sort = 'updated';
+}
 
 $departments = fetch_departments($pdo);
+$deptNamesById = [];
+foreach ($departments as $d) {
+    $deptNamesById[(int) $d['department_id']] = $d['department_code'] . ' — ' . $d['department_name'];
+}
+
 $catalog = fetch_vault_catalog($pdo, [
     'search'         => $search,
     'category'       => $category,
@@ -50,11 +62,122 @@ $catalog = fetch_vault_catalog($pdo, [
     'department_id'  => $departmentId,
     'file_type'      => $fileType,
     'status'         => $statusFilter,
+    'sort'           => $sort,
+    'dir'            => $dir,
 ], $currentUser);
 
 $authorizedDocs        = $catalog['authorized'];
 $lockedDocs            = $catalog['locked'];
 $deptManagedRestricted = $catalog['dept_managed_restricted'];
+
+// Audited, rate-limited, CSRF-protected CSV export for bulk-selected or filtered authorized documents
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'export_vault_csv') {
+    csrf_require_valid();
+    $rate = rate_limit_check($pdo, 'export:' . (int) $currentUser['user_id'], 10, 60);
+    if (!$rate['allowed']) {
+        flash_set('error', 'Export rate limit reached. Please wait a moment before exporting again.');
+        redirect_to('documents/index.php');
+    }
+
+    $selectedIds = array_map('intval', (array) ($_POST['doc_ids'] ?? []));
+    $exportRows = $authorizedDocs;
+    if (!empty($selectedIds)) {
+        $exportRows = array_values(array_filter(
+            $authorizedDocs,
+            static fn(array $d): bool => in_array((int) $d['document_id'], $selectedIds, true)
+        ));
+    }
+
+    audit_log(
+        $pdo,
+        'REPORT_EXPORTED',
+        sprintf('Exported Document Vault catalog CSV (%d records).', count($exportRows)),
+        'INFO',
+        null,
+        null,
+        (string) $currentUser['username']
+    );
+
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="securedocs_vault_' . date('Ymd_His') . '.csv"');
+    header('X-Content-Type-Options: nosniff');
+    $out = fopen('php://output', 'w');
+    if ($out !== false) {
+        fputcsv($out, ['Document Code', 'Title', 'Department', 'Classification', 'Owner', 'Version', 'Size', 'Status', 'Integrity', 'Updated']);
+        foreach ($exportRows as $r) {
+            $effStatus = $r['integrity_status'] === 'Compromised' ? 'Quarantined' : $r['status'];
+            fputcsv($out, [
+                csv_safe_cell($r['document_code']),
+                csv_safe_cell($r['title']),
+                csv_safe_cell($r['department_code']),
+                csv_safe_cell($r['classification']),
+                csv_safe_cell($r['owner_name']),
+                csv_safe_cell($r['current_version_label'] . ' - ' . $r['version_count'] . ' rev'),
+                csv_safe_cell(format_bytes((int) $r['file_size_bytes'])),
+                csv_safe_cell($effStatus),
+                csv_safe_cell($r['integrity_status']),
+                csv_safe_cell(format_datetime($r['updated_at'] ?? null)),
+            ]);
+        }
+        fclose($out);
+    }
+    exit;
+}
+
+$totalAuth = count($authorizedDocs);
+$totalPages = max(1, (int) ceil($totalAuth / $perPage));
+if ($page > $totalPages) {
+    $page = $totalPages;
+}
+$offset = ($page - 1) * $perPage;
+$pagedAuthorized = array_slice($authorizedDocs, $offset, $perPage);
+
+$baseQuery = [
+    'q'              => $search,
+    'category'       => $category,
+    'classification' => $classification,
+    'department_id'  => $departmentId ?: '',
+    'file_type'      => $fileType,
+    'status'         => $statusFilter,
+    'tab'            => $tab,
+    'sort'           => $sort,
+    'dir'            => $dir,
+    'per_page'       => $perPage,
+];
+
+$sortLink = static function (string $col) use ($baseQuery, $sort, $dir): string {
+    $nextDir = ($sort === $col && $dir === 'asc') ? 'desc' : 'asc';
+    return app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['sort' => $col, 'dir' => $nextDir, 'page' => 1])));
+};
+$sortArrow = static function (string $col) use ($sort, $dir): string {
+    if ($sort !== $col) {
+        return '';
+    }
+    return $dir === 'asc' ? ' ▲' : ' ▼';
+};
+
+// Active filter chips
+$activeChips = [];
+if ($search !== '') {
+    $activeChips[] = ['label' => 'Search: "' . $search . '"', 'url' => app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['q' => '', 'page' => 1])))];
+}
+if ($category !== '') {
+    $activeChips[] = ['label' => 'Category: ' . $category, 'url' => app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['category' => '', 'page' => 1])))];
+}
+if ($classification !== '') {
+    $activeChips[] = ['label' => 'Classification: ' . $classification, 'url' => app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['classification' => '', 'page' => 1])))];
+}
+if ($departmentId > 0 && isset($deptNamesById[$departmentId])) {
+    $activeChips[] = ['label' => 'Department: ' . $deptNamesById[$departmentId], 'url' => app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['department_id' => 0, 'page' => 1])))];
+}
+if ($fileType !== '') {
+    $activeChips[] = ['label' => 'Type: .' . strtoupper($fileType), 'url' => app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['file_type' => '', 'page' => 1])))];
+}
+if ($statusFilter !== 'Active') {
+    $activeChips[] = ['label' => 'Status: ' . $statusFilter, 'url' => app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['status' => 'Active', 'page' => 1])))];
+}
+
+$canBatchVerify = in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Department Manager'], true);
 
 include APP_ROOT . '/includes/header.php';
 ?>
@@ -63,7 +186,7 @@ include APP_ROOT . '/includes/header.php';
     <div class="card-header">
         <div>
             <h2 class="card-title">Repository Search &amp; Filters</h2>
-            <p class="card-subtitle">Results are dynamically gated according to your role, department, and explicit document ACL.</p>
+            <p class="card-subtitle">All downloads are cryptographically verified and logged to the immutable audit trail.</p>
         </div>
         <div class="btn-row">
             <?php if ($currentUser['role'] !== 'Auditor'): ?>
@@ -77,17 +200,21 @@ include APP_ROOT . '/includes/header.php';
         </div>
     </div>
 
-    <form method="get" action="<?= e(app_url('documents/index.php')) ?>" class="filter-bar">
+    <form method="get" action="<?= e(app_url('documents/index.php')) ?>" class="filter-bar" id="vaultFilterForm">
         <input type="hidden" name="tab" value="<?= e($tab) ?>">
+        <input type="hidden" name="sort" value="<?= e($sort) ?>">
+        <input type="hidden" name="dir" value="<?= e($dir) ?>">
+        <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
 
         <div class="filter-field filter-field-lg">
             <label for="filter_q">Search Title, Code, Owner, or File</label>
-            <input type="text" id="filter_q" name="q" class="form-control" value="<?= e($search) ?>" placeholder="e.g., Policy, DOC-2026-0001, .xlsx, .csv">
+            <input type="text" id="filter_q" name="q" class="form-control" value="<?= e($search) ?>"
+                   placeholder="e.g., Policy, DOC-2026-0001, .xlsx" data-debounced-search>
         </div>
 
         <div class="filter-field">
             <label for="filter_category">Category</label>
-            <select id="filter_category" name="category" class="form-control">
+            <select id="filter_category" name="category" class="form-control" data-auto-submit>
                 <option value="">All Categories</option>
                 <?php foreach (CATEGORIES as $cat): ?>
                     <option value="<?= e($cat) ?>" <?= $category === $cat ? 'selected' : '' ?>><?= e($cat) ?></option>
@@ -97,7 +224,7 @@ include APP_ROOT . '/includes/header.php';
 
         <div class="filter-field">
             <label for="filter_classification">Classification</label>
-            <select id="filter_classification" name="classification" class="form-control">
+            <select id="filter_classification" name="classification" class="form-control" data-auto-submit>
                 <option value="">All Tiers</option>
                 <?php foreach (CLASSIFICATIONS as $cls): ?>
                     <option value="<?= e($cls) ?>" <?= $classification === $cls ? 'selected' : '' ?>><?= e($cls) ?></option>
@@ -107,7 +234,7 @@ include APP_ROOT . '/includes/header.php';
 
         <div class="filter-field">
             <label for="filter_department">Department</label>
-            <select id="filter_department" name="department_id" class="form-control">
+            <select id="filter_department" name="department_id" class="form-control" data-auto-submit>
                 <option value="0">All Departments</option>
                 <?php foreach ($departments as $dept): ?>
                     <option value="<?= e($dept['department_id']) ?>" <?= $departmentId === (int) $dept['department_id'] ? 'selected' : '' ?>>
@@ -119,7 +246,7 @@ include APP_ROOT . '/includes/header.php';
 
         <div class="filter-field">
             <label for="filter_file_type">File Type</label>
-            <select id="filter_file_type" name="file_type" class="form-control">
+            <select id="filter_file_type" name="file_type" class="form-control" data-auto-submit>
                 <option value="">All File Types</option>
                 <?php foreach (allowed_file_extensions() as $ext): ?>
                     <option value="<?= e($ext) ?>" <?= $fileType === $ext ? 'selected' : '' ?>>.<?= e(strtoupper($ext)) ?></option>
@@ -129,7 +256,7 @@ include APP_ROOT . '/includes/header.php';
 
         <div class="filter-field">
             <label for="filter_status">Status</label>
-            <select id="filter_status" name="status" class="form-control">
+            <select id="filter_status" name="status" class="form-control" data-auto-submit>
                 <?php foreach ($allowedStatuses as $st): ?>
                     <option value="<?= e($st) ?>" <?= $statusFilter === $st ? 'selected' : '' ?>><?= e($st) ?></option>
                 <?php endforeach; ?>
@@ -139,26 +266,34 @@ include APP_ROOT . '/includes/header.php';
         <div class="btn-row">
             <button type="submit" class="btn btn-primary btn-sm"><?= svg_icon('search', 'icon-xs') ?> Apply</button>
             <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Reset</a>
+            <button type="button" class="btn btn-secondary btn-sm" id="saveVaultFilterBtn" data-save-filter-key="securedocs_vault_saved_filters">
+                Save Filter
+            </button>
         </div>
     </form>
 
+    <div id="savedFiltersBar" class="filter-chips is-hidden" aria-label="Saved Filters"></div>
+
+    <?php if (!empty($activeChips)): ?>
+        <div class="filter-chips" aria-label="Active Filters" aria-live="polite">
+            <span class="text-xs text-muted">Active filters:</span>
+            <?php foreach ($activeChips as $chip): ?>
+                <span class="filter-chip">
+                    <span><?= e($chip['label']) ?></span>
+                    <a href="<?= e($chip['url']) ?>" class="filter-chip-remove" aria-label="Remove <?= e($chip['label']) ?>">&times;</a>
+                </span>
+            <?php endforeach; ?>
+            <a href="<?= e(app_url('documents/index.php')) ?>" class="text-xs">Clear all</a>
+        </div>
+    <?php endif; ?>
+
     <?php if ($currentUser['role'] !== 'System Administrator' && $currentUser['role'] !== 'Auditor'): ?>
     <nav class="tabs" aria-label="Catalog View Tabs">
-        <?php
-        $baseQuery = [
-            'q'              => $search,
-            'category'       => $category,
-            'classification' => $classification,
-            'department_id'  => $departmentId ?: '',
-            'file_type'      => $fileType,
-            'status'         => $statusFilter,
-        ];
-        ?>
-        <a href="<?= e(app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['tab' => 'authorized'])))) ?>"
+        <a href="<?= e(app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['tab' => 'authorized', 'page' => 1])))) ?>"
            class="tab-link <?= $tab === 'authorized' ? 'is-active' : '' ?>">
-            Authorized Documents (<?= e(count($authorizedDocs)) ?>)
+            Authorized Documents (<?= e($totalAuth) ?>)
         </a>
-        <a href="<?= e(app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['tab' => 'locked'])))) ?>"
+        <a href="<?= e(app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['tab' => 'locked', 'page' => 1])))) ?>"
            class="tab-link <?= $tab === 'locked' ? 'is-active' : '' ?>">
             <?= svg_icon('lock', 'icon-xs') ?> Clearance-Locked Records (<?= e(count($lockedDocs)) ?>)
         </a>
@@ -166,82 +301,198 @@ include APP_ROOT . '/includes/header.php';
     <?php endif; ?>
 
     <?php if ($tab === 'authorized' || in_array($currentUser['role'], ['System Administrator', 'Auditor'], true)): ?>
-        <div class="table-wrap">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Document</th>
-                        <th>Department</th>
-                        <th>Classification</th>
-                        <th>Owner</th>
-                        <th>Version</th>
-                        <th>Size</th>
-                        <th>Status</th>
-                        <th>Integrity</th>
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                <?php if (empty($authorizedDocs)): ?>
-                    <tr><td colspan="9" class="empty-state">No authorized documents matched your filter criteria.</td></tr>
+        <div class="table-toolbar" style="justify-content:space-between;align-items:center;">
+            <div class="text-xs text-muted" aria-live="polite">
+                <?php if ($totalAuth > 0): ?>
+                    Showing <strong class="mono"><?= e($offset + 1) ?>–<?= e(min($offset + $perPage, $totalAuth)) ?></strong> of <strong class="mono"><?= e($totalAuth) ?></strong> authorized documents
                 <?php else: ?>
-                    <?php foreach ($authorizedDocs as $doc): ?>
-                        <tr class="<?= $doc['integrity_status'] === 'Compromised' ? 'row-compromised' : '' ?>">
-                            <td>
-                                <a href="<?= e(app_url('documents/view.php?id=' . $doc['document_id'])) ?>" class="doc-title-link">
-                                    <?= e($doc['title']) ?>
-                                </a>
-                                <span class="cell-sub mono"><?= e($doc['document_code']) ?> &middot; <?= e($doc['category']) ?> &middot; .<?= e(strtoupper($doc['file_extension'])) ?></span>
-                            </td>
-                            <td><span class="badge badge-dept"><?= e($doc['department_code']) ?></span></td>
-                            <td><span class="badge <?= e(classification_badge_class($doc['classification'])) ?>"><?= e($doc['classification']) ?></span></td>
-                            <td class="text-sm"><?= e($doc['owner_name']) ?></td>
-                            <td>
-                                <a href="<?= e(app_url('documents/versions.php?id=' . $doc['document_id'])) ?>" class="mono text-sm">
-                                    <?= e($doc['current_version_label']) ?>
-                                </a>
-                                <span class="cell-sub"><?= e($doc['version_count']) ?> rev</span>
-                            </td>
-                            <td class="mono text-xs"><?= e(format_bytes((int) $doc['file_size_bytes'])) ?></td>
-                            <td><span class="badge <?= e(status_badge_class($doc['status'])) ?>"><?= e($doc['status']) ?></span></td>
-                            <td>
-                                <span class="badge <?= e(integrity_badge_class($doc['integrity_status'])) ?>">
-                                    <?= e($doc['integrity_status'] === 'Compromised' ? 'TAMPERED' : $doc['integrity_status']) ?>
-                                </span>
-                            </td>
-                            <td>
-                                <div class="table-actions">
-                                    <a href="<?= e(app_url('documents/view.php?id=' . $doc['document_id'])) ?>" class="btn btn-secondary btn-sm">View</a>
-                                    <?php if (can_download_document($pdo, $doc, $currentUser)): ?>
-                                        <a href="<?= e(app_url('documents/download.php?doc_id=' . $doc['document_id'])) ?>" class="btn btn-primary btn-sm">Download</a>
-                                    <?php endif; ?>
-                                    <?php if (can_manage_permissions($doc, $currentUser) && $doc['classification'] === 'Restricted' && (int) $doc['is_soft_deleted'] === 0): ?>
-                                        <a href="<?= e(app_url('documents/permissions.php?id=' . $doc['document_id'])) ?>" class="btn btn-secondary btn-sm">ACL</a>
-                                    <?php endif; ?>
+                    0 documents found
+                <?php endif; ?>
+            </div>
+            <div class="btn-row">
+                <form method="get" action="<?= e(app_url('documents/index.php')) ?>" class="btn-row">
+                    <?php foreach ($baseQuery as $k => $v): if ($k === 'per_page' || $k === 'page') continue; ?>
+                        <input type="hidden" name="<?= e($k) ?>" value="<?= e($v) ?>">
+                    <?php endforeach; ?>
+                    <label for="vault_per_page" class="text-xs text-muted">Rows:</label>
+                    <select id="vault_per_page" name="per_page" class="form-select form-select-sm" data-auto-submit>
+                        <?php foreach ([25, 50, 100] as $pp): ?>
+                            <option value="<?= e($pp) ?>" <?= $perPage === $pp ? 'selected' : '' ?>><?= e($pp) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </form>
+            </div>
+        </div>
+
+        <form method="post" action="<?= e(app_url('documents/index.php?' . http_build_query($baseQuery))) ?>" id="vaultBulkForm">
+            <?= csrf_field() ?>
+            <div class="callout is-hidden" data-bulk-bar>
+                <div class="btn-row" style="justify-content:space-between;width:100%;">
+                    <span><strong>Bulk Actions</strong> — apply to selected documents</span>
+                    <div class="btn-row">
+                        <?php if ($canBatchVerify): ?>
+                            <button type="submit"
+                                    formaction="<?= e(app_url('documents/verify_integrity.php')) ?>"
+                                    name="action"
+                                    value="verify_selected"
+                                    class="btn btn-secondary btn-sm">
+                                <?= svg_icon('check', 'icon-xs') ?> Verify Integrity
+                            </button>
+                        <?php endif; ?>
+                        <button type="submit" name="action" value="export_vault_csv" class="btn btn-secondary btn-sm">
+                            <?= svg_icon('download', 'icon-xs') ?> Export List (CSV)
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="table-wrap table-wrap--sticky-first">
+                <table class="data-table data-table--responsive data-table--sticky">
+                    <thead>
+                        <tr>
+                            <th scope="col" class="col-check">
+                                <input type="checkbox" id="vaultSelectAll" data-select-all=".vault-doc-cb" aria-label="Select all visible documents">
+                            </th>
+                            <th scope="col"><a href="<?= e($sortLink('title')) ?>" class="sort-btn <?= $sort === 'title' ? 'is-sorted' : '' ?>">Document<?= e($sortArrow('title')) ?></a></th>
+                            <th scope="col"><a href="<?= e($sortLink('dept')) ?>" class="sort-btn <?= $sort === 'dept' ? 'is-sorted' : '' ?>">Department<?= e($sortArrow('dept')) ?></a></th>
+                            <th scope="col"><a href="<?= e($sortLink('classification')) ?>" class="sort-btn <?= $sort === 'classification' ? 'is-sorted' : '' ?>">Classification<?= e($sortArrow('classification')) ?></a></th>
+                            <th scope="col"><a href="<?= e($sortLink('owner')) ?>" class="sort-btn <?= $sort === 'owner' ? 'is-sorted' : '' ?>">Owner<?= e($sortArrow('owner')) ?></a></th>
+                            <th scope="col">Version</th>
+                            <th scope="col"><a href="<?= e($sortLink('size')) ?>" class="sort-btn <?= $sort === 'size' ? 'is-sorted' : '' ?>">Size<?= e($sortArrow('size')) ?></a></th>
+                            <th scope="col"><a href="<?= e($sortLink('status')) ?>" class="sort-btn <?= $sort === 'status' ? 'is-sorted' : '' ?>">Status<?= e($sortArrow('status')) ?></a></th>
+                            <th scope="col"><a href="<?= e($sortLink('integrity')) ?>" class="sort-btn <?= $sort === 'integrity' ? 'is-sorted' : '' ?>">Integrity<?= e($sortArrow('integrity')) ?></a></th>
+                            <th scope="col" class="col-actions-fixed">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php if (empty($pagedAuthorized)): ?>
+                        <tr>
+                            <td colspan="10" class="empty-cell">
+                                <div class="empty-panel">
+                                    <p>No authorized documents matched your filter criteria.</p>
+                                    <div class="btn-row">
+                                        <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Reset Filters</a>
+                                        <?php if ($currentUser['role'] !== 'Auditor'): ?>
+                                            <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn btn-primary btn-sm">Upload Document</a>
+                                        <?php endif; ?>
+                                    </div>
                                 </div>
                             </td>
                         </tr>
-                    <?php endforeach; ?>
-                <?php endif; ?>
-                </tbody>
-            </table>
-        </div>
+                    <?php else: ?>
+                        <?php foreach ($pagedAuthorized as $doc): ?>
+                            <?php
+                            $isCompromised = $doc['integrity_status'] === 'Compromised';
+                            $canDownload = can_download_document($pdo, $doc, $currentUser);
+                            $canManageAcl = can_manage_permissions($doc, $currentUser) && $doc['classification'] === 'Restricted' && (int) $doc['is_soft_deleted'] === 0;
+                            $isRestricted = $doc['classification'] === 'Restricted';
+                            ?>
+                            <tr class="<?= $isCompromised ? 'row-compromised' : '' ?>">
+                                <td class="col-check" data-label="Select">
+                                    <input type="checkbox"
+                                           class="vault-doc-cb"
+                                           name="doc_ids[]"
+                                           value="<?= e($doc['document_id']) ?>"
+                                           aria-label="Select <?= e($doc['document_code']) ?>">
+                                </td>
+                                <td data-label="Document">
+                                    <a href="<?= e(app_url('documents/view.php?id=' . $doc['document_id'])) ?>" class="doc-title-link">
+                                        <?= e($doc['title']) ?>
+                                    </a>
+                                    <span class="cell-sub">
+                                        <span class="doc-code-nowrap"><?= e($doc['document_code']) ?></span>
+                                        &middot; <?= e($doc['category']) ?>
+                                        &middot; .<?= e(strtoupper($doc['file_extension'])) ?>
+                                    </span>
+                                </td>
+                                <td data-label="Department"><?= render_badge('dept', (string) $doc['department_code']) ?></td>
+                                <td data-label="Classification"><?= render_badge('classification', (string) $doc['classification']) ?></td>
+                                <td data-label="Owner" class="text-sm"><?= e($doc['owner_name']) ?></td>
+                                <td data-label="Version">
+                                    <a href="<?= e(app_url('documents/versions.php?id=' . $doc['document_id'])) ?>" class="ts-mono text-sm">
+                                        <?= e($doc['current_version_label']) ?> - <?= e($doc['version_count']) ?> rev
+                                    </a>
+                                </td>
+                                <td data-label="Size" class="ts-mono text-xs"><?= e(format_bytes((int) $doc['file_size_bytes'])) ?></td>
+                                <td data-label="Status">
+                                    <?= $isCompromised ? render_badge('status', 'Quarantined') : render_badge('status', (string) $doc['status']) ?>
+                                </td>
+                                <td data-label="Integrity">
+                                    <?= render_badge('integrity', (string) $doc['integrity_status'], $isCompromised ? 'TAMPERED' : (string) $doc['integrity_status']) ?>
+                                </td>
+                                <td data-label="Actions" class="col-actions-fixed">
+                                    <div class="table-actions" style="justify-content:flex-end;">
+                                        <a href="<?= e(app_url('documents/view.php?id=' . $doc['document_id'])) ?>" class="btn btn-primary btn-sm">View</a>
+
+                                        <?php if ($isCompromised): ?>
+                                            <button type="button"
+                                                    class="btn btn-secondary btn-sm btn-icon"
+                                                    disabled
+                                                    title="Download blocked: integrity verification failed (Quarantined)"
+                                                    aria-label="Download disabled for quarantined document <?= e($doc['document_code']) ?>">
+                                                <?= svg_icon('download', 'icon-xs') ?>
+                                            </button>
+                                        <?php elseif ($canDownload): ?>
+                                            <a href="<?= e(app_url('documents/download.php?doc_id=' . $doc['document_id'])) ?>"
+                                               class="btn btn-secondary btn-sm btn-icon"
+                                               title="Download (logged to audit trail)"
+                                               aria-label="Download <?= e($doc['document_code']) ?>"
+                                               <?= $isRestricted ? 'data-confirm-link="This document is classified as Restricted. Your download will be logged to the immutable audit trail. Proceed?"' : '' ?>>
+                                                <?= svg_icon('download', 'icon-xs') ?>
+                                            </a>
+                                        <?php else: ?>
+                                            <span class="action-spacer" aria-hidden="true"></span>
+                                        <?php endif; ?>
+
+                                        <?php if ($canManageAcl): ?>
+                                            <a href="<?= e(app_url('documents/permissions.php?id=' . $doc['document_id'])) ?>"
+                                               class="btn btn-secondary btn-sm btn-icon"
+                                               title="Manage ACL permissions"
+                                               aria-label="Manage ACL for <?= e($doc['document_code']) ?>">
+                                                <?= svg_icon('key', 'icon-xs') ?>
+                                            </a>
+                                        <?php else: ?>
+                                            <span class="action-spacer" aria-hidden="true"></span>
+                                        <?php endif; ?>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+        </form>
+
+        <?php if ($totalPages > 1): ?>
+            <div class="table-footer">
+                <span class="table-meta">Page <?= e($page) ?> of <?= e($totalPages) ?></span>
+                <div class="pagination-controls">
+                    <?php if ($page > 1): ?>
+                        <a href="<?= e(app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['page' => $page - 1])))) ?>" class="btn btn-secondary btn-sm">Previous</a>
+                    <?php endif; ?>
+                    <?php if ($page < $totalPages): ?>
+                        <a href="<?= e(app_url('documents/index.php?' . http_build_query(array_merge($baseQuery, ['page' => $page + 1])))) ?>" class="btn btn-secondary btn-sm">Next</a>
+                    <?php endif; ?>
+                </div>
+            </div>
+        <?php endif; ?>
     <?php else: ?>
         <div class="callout callout-warning">
             <strong>Zero-Disclosure Protection:</strong>
             Sensitive titles and descriptions for records outside your clearance remain redacted. Only Document Code, Department, Category, and Classification lock indicators are displayed. Any direct URL attempt to access or download locked records is blocked (HTTP 403) and logged.
         </div>
 
-        <div class="table-wrap">
-            <table class="data-table">
+        <div class="table-wrap table-wrap--sticky-first">
+            <table class="data-table data-table--responsive">
                 <thead>
                     <tr>
-                        <th>Reference ID</th>
-                        <th>Title (Redacted)</th>
-                        <th>Department</th>
-                        <th>Category</th>
-                        <th>Classification</th>
-                        <th>Access State</th>
+                        <th scope="col">Reference ID</th>
+                        <th scope="col">Title (Redacted)</th>
+                        <th scope="col">Department</th>
+                        <th scope="col">Category</th>
+                        <th scope="col">Classification</th>
+                        <th scope="col">Access State</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -256,19 +507,19 @@ include APP_ROOT . '/includes/header.php';
                             && (int) $doc['is_soft_deleted'] === 0);
                         ?>
                         <tr class="row-locked">
-                            <td class="mono"><?= e($doc['document_code']) ?></td>
-                            <td>
+                            <td data-label="Reference ID" class="doc-code-nowrap"><?= e($doc['document_code']) ?></td>
+                            <td data-label="Title">
                                 <?= svg_icon('lock', 'icon-xs') ?>
                                 <em>Protected Record — Clearance Required</em>
                             </td>
-                            <td><span class="badge badge-neutral"><?= e($doc['department_code']) ?></span></td>
-                            <td><?= e($doc['category']) ?></td>
-                            <td><span class="badge <?= e(classification_badge_class($doc['classification'])) ?>"><?= e($doc['classification']) ?></span></td>
-                            <td>
+                            <td data-label="Department"><?= render_badge('dept', (string) $doc['department_code']) ?></td>
+                            <td data-label="Category"><?= e($doc['category']) ?></td>
+                            <td data-label="Classification"><?= render_badge('classification', (string) $doc['classification']) ?></td>
+                            <td data-label="Access State">
                                 <?php if ($canManageThisAcl): ?>
                                     <a href="<?= e(app_url('documents/permissions.php?id=' . $doc['document_id'])) ?>" class="btn btn-secondary btn-sm">Manage ACL</a>
                                 <?php else: ?>
-                                    <span class="badge badge-neutral">Locked</span>
+                                    <?= render_badge('status', 'Locked') ?>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -289,22 +540,22 @@ include APP_ROOT . '/includes/header.php';
         </div>
     </div>
     <div class="table-wrap">
-        <table class="data-table">
+        <table class="data-table data-table--responsive">
             <thead>
                 <tr>
-                    <th>Document Code</th>
-                    <th>Category</th>
-                    <th>Classification</th>
-                    <th>Action</th>
+                    <th scope="col">Document Code</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Classification</th>
+                    <th scope="col">Action</th>
                 </tr>
             </thead>
             <tbody>
             <?php foreach ($deptManagedRestricted as $doc): ?>
                 <tr>
-                    <td class="mono"><?= e($doc['document_code']) ?></td>
-                    <td><?= e($doc['category']) ?></td>
-                    <td><span class="badge badge-restricted">Restricted</span></td>
-                    <td>
+                    <td data-label="Document Code" class="doc-code-nowrap"><?= e($doc['document_code']) ?></td>
+                    <td data-label="Category"><?= e($doc['category']) ?></td>
+                    <td data-label="Classification"><?= render_badge('classification', 'Restricted') ?></td>
+                    <td data-label="Action">
                         <a href="<?= e(app_url('documents/permissions.php?id=' . $doc['document_id'])) ?>" class="btn btn-secondary btn-sm">
                             Manage Permissions
                         </a>

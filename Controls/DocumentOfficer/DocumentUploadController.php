@@ -255,12 +255,12 @@ include APP_ROOT . '/includes/header.php';
             <h2 class="card-title mb-2">Upload Security Pipeline</h2>
             <p class="text-sm text-muted">Every submitted file passes 6 mandatory controls before storage:</p>
             <ul class="auth-features text-sm">
-                <li style="color:var(--text-secondary);"><?= svg_icon('check', 'icon-xs') ?><span>Size verification (&le; 10 MB server-side)</span></li>
-                <li style="color:var(--text-secondary);"><?= svg_icon('check', 'icon-xs') ?><span>Allowlist &amp; double-extension blocking</span></li>
-                <li style="color:var(--text-secondary);"><?= svg_icon('check', 'icon-xs') ?><span>True MIME detection via <code>finfo_file()</code></span></li>
-                <li style="color:var(--text-secondary);"><?= svg_icon('check', 'icon-xs') ?><span>Binary magic-byte signature validation</span></li>
-                <li style="color:var(--text-secondary);"><?= svg_icon('check', 'icon-xs') ?><span>Randomized <code>.sdoc</code> name in <code>protected_storage/</code></span></li>
-                <li style="color:var(--text-secondary);"><?= svg_icon('check', 'icon-xs') ?><span>Baseline SHA-256 hash stored in MariaDB</span></li>
+                <li><?= svg_icon('check', 'icon-xs') ?><span>Size verification (&le; 10 MB server-side)</span></li>
+                <li><?= svg_icon('check', 'icon-xs') ?><span>Allowlist &amp; double-extension blocking</span></li>
+                <li><?= svg_icon('check', 'icon-xs') ?><span>True server-side MIME &amp; content-type inspection</span></li>
+                <li><?= svg_icon('check', 'icon-xs') ?><span>Binary magic-byte signature validation</span></li>
+                <li><?= svg_icon('check', 'icon-xs') ?><span>Randomized non-executable server storage</span></li>
+                <li><?= svg_icon('check', 'icon-xs') ?><span>Baseline SHA-256 cryptographic hash recorded</span></li>
             </ul>
         </section>
 
