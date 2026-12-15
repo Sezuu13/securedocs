@@ -18,10 +18,10 @@ if (!defined('SECUREDOCS_BOOTSTRAPPED')) {
 define('OTP_EMAIL_ENABLED', true);
 
 // OTP policy settings
-define('OTP_CODE_LENGTH', 6);
+define('OTP_CODE_LENGTH', 5);
 define('OTP_EXPIRY_MINUTES', 5);
 define('OTP_MAX_ATTEMPTS', 5);
-define('OTP_RESEND_COOLDOWN_SECONDS', 60);
+define('OTP_RESEND_COOLDOWN_SECONDS', 180);
 
 // Gmail SMTP settings
 define('MAIL_HOST', 'smtp.gmail.com');

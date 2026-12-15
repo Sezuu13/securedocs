@@ -68,8 +68,8 @@ function otp_send_login_code(PDO $pdo, array $user): array
         ];
     }
 
-    // Generate cryptographically secure 6-digit code
-    $length = max(6, (int) OTP_CODE_LENGTH);
+    // Generate cryptographically secure numeric OTP
+    $length = max(4, (int) OTP_CODE_LENGTH);
     $max = (10 ** $length) - 1;
     $code = str_pad((string) random_int(0, $max), $length, '0', STR_PAD_LEFT);
     $otpHash = hash('sha256', $userId . '|' . $code);
@@ -161,15 +161,16 @@ HTML;
 }
 
 /**
- * Verifies a user-submitted 6-digit login OTP code.
+ * Verifies a user-submitted numeric login OTP code.
  *
  * @return array{ok: bool, error?: string, expired?: bool}
  */
 function otp_verify_login_code(PDO $pdo, int $userId, string $submittedCode): array
 {
+    $length = max(4, (int) OTP_CODE_LENGTH);
     $code = preg_replace('/\s+/', '', trim($submittedCode)) ?? '';
-    if (!preg_match('/^\d{6}$/', $code)) {
-        return ['ok' => false, 'error' => 'Please enter the 6-digit numeric OTP sent to your email.'];
+    if (!preg_match('/^\d{' . $length . '}$/', $code)) {
+        return ['ok' => false, 'error' => sprintf('Please enter the %d-digit numeric OTP sent to your email.', $length)];
     }
 
     $stmt = $pdo->prepare(

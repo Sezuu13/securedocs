@@ -20,7 +20,7 @@ if (!defined('OTP_EMAIL_ENABLED')) {
     define('OTP_EMAIL_ENABLED', true);
 }
 if (!defined('OTP_CODE_LENGTH')) {
-    define('OTP_CODE_LENGTH', 6);
+    define('OTP_CODE_LENGTH', 5);
 }
 if (!defined('OTP_EXPIRY_MINUTES')) {
     define('OTP_EXPIRY_MINUTES', 5);
@@ -29,7 +29,7 @@ if (!defined('OTP_MAX_ATTEMPTS')) {
     define('OTP_MAX_ATTEMPTS', 5);
 }
 if (!defined('OTP_RESEND_COOLDOWN_SECONDS')) {
-    define('OTP_RESEND_COOLDOWN_SECONDS', 60);
+    define('OTP_RESEND_COOLDOWN_SECONDS', 180);
 }
 if (!defined('MAIL_HOST')) {
     define('MAIL_HOST', 'smtp.gmail.com');

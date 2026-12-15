@@ -90,8 +90,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!empty($authResult['otp_required'])) {
             $showOtpModal = true;
             $otpNotice = sprintf(
-                'An OTP has been sent to %s. Enter the 6-digit code below to complete sign-in.',
-                (string) ($authResult['masked_email'] ?? 'your registered email')
+                'An OTP has been sent to %s. Enter the %d-digit code below to complete sign-in.',
+                (string) ($authResult['masked_email'] ?? 'your registered email'),
+                OTP_CODE_LENGTH
             );
         } else {
             $error = $authResult['error'] ?? 'Authentication failed.';
@@ -101,8 +102,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ((int) ($_SESSION['pending_otp']['expires_at'] ?? 0) > time()) {
         $showOtpModal = true;
         $otpNotice = sprintf(
-            'An OTP was sent to %s. Enter the 6-digit code below to complete sign-in.',
-            (string) ($_SESSION['pending_otp']['masked_email'] ?? 'your registered email')
+            'An OTP was sent to %s. Enter the %d-digit code below to complete sign-in.',
+            (string) ($_SESSION['pending_otp']['masked_email'] ?? 'your registered email'),
+            OTP_CODE_LENGTH
         );
     } else {
         unset($_SESSION['pending_otp']);
@@ -204,7 +206,7 @@ $pendingOtpEmail = (string) ($_SESSION['pending_otp']['masked_email'] ?? '');
             </div>
         <?php else: ?>
             <p class="text-muted text-sm mb-2">
-                An OTP has been sent to <strong><?= e($pendingOtpEmail) ?></strong>. Please check your inbox and enter the 6-digit code below.
+                An OTP has been sent to <strong><?= e($pendingOtpEmail) ?></strong>. Please check your inbox and enter the <?= e(OTP_CODE_LENGTH) ?>-digit code below.
             </p>
         <?php endif; ?>
 
@@ -219,18 +221,18 @@ $pendingOtpEmail = (string) ($_SESSION['pending_otp']['masked_email'] ?? '');
             <input type="hidden" name="action" value="verify_otp">
 
             <div class="form-group">
-                <label class="form-label" for="otp_code">6-Digit OTP Code</label>
+                <label class="form-label" for="otp_code"><?= e(OTP_CODE_LENGTH) ?>-Digit OTP Code</label>
                 <input type="text"
                        id="otp_code"
                        name="otp_code"
                        class="form-control"
                        inputmode="numeric"
-                       pattern="[0-9]{6}"
-                       maxlength="6"
+                       pattern="[0-9]{<?= e(OTP_CODE_LENGTH) ?>}"
+                       maxlength="<?= e(OTP_CODE_LENGTH) ?>"
                        autocomplete="one-time-code"
                        required
                        autofocus
-                       placeholder="Enter 6-digit code"
+                       placeholder="Enter <?= e(OTP_CODE_LENGTH) ?>-digit code"
                        style="letter-spacing: 0.3em; font-weight: 600; text-align: center; font-size: 1.15rem;">
             </div>
 
