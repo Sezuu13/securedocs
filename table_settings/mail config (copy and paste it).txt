@@ -1,0 +1,26 @@
+<?php
+/**
+ * SecureDocs - Local Gmail SMTP Configuration (Git-Ignored)
+ *
+ * Replace MAIL_USERNAME, MAIL_PASSWORD, and MAIL_FROM_ADDRESS with your
+ * Gmail address and 16-character Google App Password.
+ */
+
+declare(strict_types=1);
+
+if (!defined('SECUREDOCS_BOOTSTRAPPED')) {
+    http_response_code(403);
+    exit('Direct access prohibited.');
+}
+
+define('OTP_EMAIL_ENABLED', true);
+define('OTP_CODE_LENGTH', 5);
+define('OTP_RESEND_COOLDOWN_SECONDS', 60);
+
+define('MAIL_HOST', 'smtp.gmail.com');
+define('MAIL_PORT', 587);
+define('MAIL_ENCRYPTION', 'tls');
+define('MAIL_USERNAME', 'Sezuu13@gmail.com');
+define('MAIL_PASSWORD', 'skuj pyqo mnxh hahd');
+define('MAIL_FROM_ADDRESS', 'Sezuu13@gmail.com');
+define('MAIL_FROM_NAME', 'SecureDocs Security');
