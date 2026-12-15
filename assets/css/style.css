@@ -5360,6 +5360,85 @@ textarea.form-control {
     }
 }
 
+/* Role-Specific Dashboard Layouts */
+.kpi-grid--4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dashboard-two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 20px;
+}
+
+.dashboard-two-col > .card {
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+.dashboard-user-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr);
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 20px;
+}
+
+.dashboard-user-grid > .card {
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+.user-sec-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.user-sec-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+.user-sec-row:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.user-sec-cookies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+@media (max-width: 1180px) {
+    .kpi-grid--4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .dashboard-two-col,
+    .dashboard-user-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 640px) {
+    .kpi-grid--4 {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* =============================================================================
    Security Events Panel & Severity/Result Badge Pills (Light & Dark Mode)
    ============================================================================= */

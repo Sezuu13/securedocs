@@ -29,6 +29,7 @@ function dashboard_role_scope(array $user): array
         'System Administrator' => [
             'role_key'        => 'admin',
             'role_label'      => 'System Administrator',
+            'page_title'      => 'Security Operations Dashboard',
             'scope_key'       => 'system',
             'scope_label'     => 'All departments',
             'scope_detail'    => 'System-wide visibility across all 5 departments',
@@ -41,6 +42,7 @@ function dashboard_role_scope(array $user): array
         'Department Manager' => [
             'role_key'        => 'dept_head',
             'role_label'      => 'Department Head',
+            'page_title'      => 'Department Governance Dashboard',
             'scope_key'       => 'department',
             'scope_label'     => $deptCode . ' Department',
             'scope_detail'    => 'Scoped to ' . $deptName . ' & cleared records',
@@ -53,6 +55,7 @@ function dashboard_role_scope(array $user): array
         'Document Officer' => [
             'role_key'        => 'doc_officer',
             'role_label'      => 'Document Officer',
+            'page_title'      => 'Document Custody & Integrity Dashboard',
             'scope_key'       => 'custody',
             'scope_label'     => 'Vault Custody',
             'scope_detail'    => 'Custody & SHA-256 verification across non-locked tiers',
@@ -65,6 +68,7 @@ function dashboard_role_scope(array $user): array
         'Auditor' => [
             'role_key'        => 'auditor',
             'role_label'      => 'Auditor',
+            'page_title'      => 'Compliance & Audit Oversight Dashboard',
             'scope_key'       => 'audit',
             'scope_label'     => 'All departments · Read-only',
             'scope_detail'    => 'Enterprise read-only compliance & audit oversight',
@@ -77,6 +81,7 @@ function dashboard_role_scope(array $user): array
         default => [
             'role_key'        => 'standard_user',
             'role_label'      => 'Standard User',
+            'page_title'      => 'My Workspace & Security Dashboard',
             'scope_key'       => 'personal',
             'scope_label'     => 'Personal + ' . $deptCode,
             'scope_detail'    => 'Filtered by your role, department, and explicit ACL',
@@ -238,12 +243,15 @@ function dashboard_format_delta(int $current, int $previous, string $unitLabel =
 {
     $diff = $current - $previous;
     if ($diff === 0) {
-        return ['delta' => 0, 'label' => 'No change ' . $unitLabel, 'direction' => 'flat'];
+        $text = 'No change ' . $unitLabel;
+        return ['delta' => 0, 'label' => $text, 'text' => $text, 'direction' => 'flat'];
     }
     $prefix = $diff > 0 ? '+' : '';
+    $text = $prefix . $diff . ' ' . $unitLabel;
     return [
         'delta'     => $diff,
-        'label'     => $prefix . $diff . ' ' . $unitLabel,
+        'label'     => $text,
+        'text'      => $text,
         'direction' => $diff > 0 ? 'up' : 'down',
     ];
 }
@@ -253,7 +261,7 @@ function dashboard_format_delta(int $current, int $previous, string $unitLabel =
  *
  * @return array<int, array<string, mixed>>
  */
-function dashboard_fetch_kpis(PDO $pdo, array $user, ?array $authorizedDocs = null): array
+function dashboard_fetch_kpis(PDO $pdo, array $user, ?array $authorizedDocs = null, array $governance = []): array
 {
     $scope = dashboard_role_scope($user);
     $docs  = $authorizedDocs ?? dashboard_fetch_authorized_docs($pdo, $user);
@@ -261,19 +269,34 @@ function dashboard_fetch_kpis(PDO $pdo, array $user, ?array $authorizedDocs = nu
     $uid   = (int) $user['user_id'];
     $deptId = (int) $user['department_id'];
 
-    $totalDocs      = count($docs);
-    $verifiedDocs   = 0;
+    $totalDocs       = count($docs);
+    $verifiedDocs    = 0;
     $compromisedDocs = 0;
-    $recentDocs7d   = 0;
-    $prevDocs7d     = 0;
-    $cut7d          = time() - (7 * 86400);
-    $cut14d         = time() - (14 * 86400);
+    $unverifiedDocs  = 0;
+    $myUploadsCount  = 0;
+    $deptDocsCount   = 0;
+    $deptConfCount   = 0;
+    $recentDocs7d    = 0;
+    $prevDocs7d      = 0;
+    $cut7d           = time() - (7 * 86400);
+    $cut14d          = time() - (14 * 86400);
 
     foreach ($docs as $doc) {
         if ($doc['integrity_status'] === 'Verified') {
             $verifiedDocs++;
         } elseif ($doc['integrity_status'] === 'Compromised') {
             $compromisedDocs++;
+        } else {
+            $unverifiedDocs++;
+        }
+        if ((int) ($doc['uploaded_by'] ?? 0) === $uid || (int) ($doc['owner_user_id'] ?? 0) === $uid) {
+            $myUploadsCount++;
+        }
+        if ((int) ($doc['department_id'] ?? 0) === $deptId) {
+            $deptDocsCount++;
+            if (($doc['classification'] ?? '') === 'Confidential') {
+                $deptConfCount++;
+            }
         }
         $updTs = strtotime((string) $doc['updated_at']) ?: 0;
         if ($updTs >= $cut7d) {
@@ -409,95 +432,282 @@ function dashboard_fetch_kpis(PDO $pdo, array $user, ?array $authorizedDocs = nu
     $accessSeverity = $totalDocs > 0 ? 'healthy' : 'warning';
     $accessDelta    = dashboard_format_delta($recentDocs7d, $prevDocs7d, 'updated vs prior 7d');
 
+    $tamperCard = [
+        'key'         => 'tamper_alerts',
+        'label'       => 'Tamper Alerts',
+        'value'       => $compromisedDocs,
+        'display'     => (string) $compromisedDocs,
+        'sub_note'    => $compromisedDocs > 0
+            ? 'Active SHA-256 mismatch — downloads halted'
+            : 'Zero active hash mismatches',
+        'severity'    => $tamperSeverity,
+        'status_text' => $compromisedDocs > 0 ? 'Critical' : 'Healthy',
+        'status_icon' => $compromisedDocs > 0 ? 'alert' : 'check',
+        'priority'    => 'critical',
+        'scope_label' => $scope['scope_label'],
+        'delta'       => $tamperDelta,
+        'sparkline'   => array_values($sparkTamper),
+        'href'        => app_url('documents/verify_integrity.php?status=' . ($compromisedDocs > 0 ? 'Compromised' : 'Verified')),
+        'cta_hint'    => $compromisedDocs > 0 ? 'Investigate tampered file' : 'Inspect verification status',
+    ];
+    $unauthCard = [
+        'key'         => 'unauthorized_attempts',
+        'label'       => 'Unauthorized Attempts (24h)',
+        'value'       => $unauth24h,
+        'display'     => (string) $unauth24h,
+        'sub_note'    => $unauth24h > 0
+            ? 'Blocked access, download, or upload rejections'
+            : 'No unauthorized attempts in last 24h',
+        'severity'    => $unauthSeverity,
+        'status_text' => $unauthSeverity === 'critical' ? 'Critical' : ($unauthSeverity === 'warning' ? 'Elevated' : 'Healthy'),
+        'status_icon' => $unauthSeverity === 'healthy' ? 'check' : 'lock',
+        'priority'    => 'critical',
+        'scope_label' => $scope['scope_label'],
+        'delta'       => $unauthDelta,
+        'sparkline'   => array_values($sparkUnauth),
+        'href'        => $unauthHref,
+        'cta_hint'    => 'Review blocked attempts',
+    ];
+    $failedCard = [
+        'key'         => 'failed_logins',
+        'label'       => 'Failed Logins (24h)',
+        'value'       => $fail24h,
+        'display'     => (string) $fail24h,
+        'sub_note'    => $lockedCount > 0
+            ? sprintf('%d locked account(s) requiring review', $lockedCount)
+            : ($fail24h > 0 ? 'Authentication failures monitored' : 'No failed logins in last 24h'),
+        'severity'    => $failSeverity,
+        'status_text' => $failSeverity === 'critical' ? 'Action Needed' : ($failSeverity === 'warning' ? 'Monitor' : 'Healthy'),
+        'status_icon' => $failSeverity === 'healthy' ? 'check' : 'alert',
+        'priority'    => 'high',
+        'scope_label' => $scope['scope_label'],
+        'delta'       => $failDelta,
+        'sparkline'   => array_values($sparkFailed),
+        'href'        => $failedHref,
+        'cta_hint'    => 'Inspect auth events',
+    ];
+    $verifyCard = [
+        'key'         => 'integrity_verified',
+        'label'       => 'Integrity Verified',
+        'value'       => $verifiedDocs,
+        'display'     => $verifiedDocs . ' / ' . $totalDocs,
+        'sub_note'    => $totalDocs > 0
+            ? sprintf('%.1f%% SHA-256 intact in scope', $verifiedPct)
+            : 'No documents in scope',
+        'severity'    => $verifySeverity,
+        'status_text' => $verifySeverity === 'healthy' ? 'Verified' : 'Attention',
+        'status_icon' => $verifySeverity === 'healthy' ? 'check' : 'alert',
+        'priority'    => 'standard',
+        'scope_label' => $scope['scope_label'],
+        'delta'       => $verifyDelta,
+        'sparkline'   => array_values($sparkVerify),
+        'href'        => app_url('documents/verify_integrity.php?status=Verified'),
+        'cta_hint'    => 'Run SHA-256 verification',
+    ];
+    $accessCard = [
+        'key'         => 'accessible_documents',
+        'label'       => 'Accessible Documents',
+        'value'       => $totalDocs,
+        'display'     => (string) $totalDocs,
+        'sub_note'    => $scope['scope_detail'],
+        'severity'    => $accessSeverity,
+        'status_text' => $totalDocs > 0 ? 'Active' : 'Empty',
+        'status_icon' => 'file',
+        'priority'    => 'standard',
+        'scope_label' => $scope['scope_label'],
+        'delta'       => $accessDelta,
+        'sparkline'   => array_values($sparkAccess),
+        'href'        => app_url('documents/index.php?tab=authorized'),
+        'cta_hint'    => 'Open Document Vault',
+    ];
+
+    if ($role === 'Department Manager') {
+        $reqCount = !empty($governance['enabled']) ? count($governance['pending_access_requests'] ?? []) : 0;
+        $revCount = !empty($governance['enabled']) ? count($governance['overdue_reviews'] ?? []) : 0;
+        $overdueCount = 0;
+        foreach (($governance['overdue_reviews'] ?? []) as $rv) {
+            if (!empty($rv['is_overdue'])) {
+                $overdueCount++;
+            }
+        }
+        return [
+            [
+                'key'         => 'pending_requests',
+                'label'       => 'Pending Access Requests',
+                'value'       => $reqCount,
+                'display'     => (string) $reqCount,
+                'sub_note'    => $reqCount > 0 ? 'Clearance approvals awaiting your decision' : 'No pending clearance requests',
+                'severity'    => $reqCount > 0 ? 'warning' : 'healthy',
+                'status_text' => $reqCount > 0 ? 'Action Needed' : 'Clear',
+                'status_icon' => 'shield',
+                'priority'    => 'high',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => ['delta' => 0, 'label' => 'Department ACL queue', 'text' => 'Department ACL queue', 'direction' => 'flat'],
+                'sparkline'   => [],
+                'href'        => '#deptGovernanceQueue',
+                'cta_hint'    => 'Review clearance requests',
+            ],
+            [
+                'key'         => 'dept_reviews',
+                'label'       => 'Reviews Due / Overdue',
+                'value'       => $revCount,
+                'display'     => (string) $revCount,
+                'sub_note'    => $overdueCount > 0 ? sprintf('%d overdue document review(s)', $overdueCount) : 'Reviews due within 14 days',
+                'severity'    => $overdueCount > 0 ? 'critical' : ($revCount > 0 ? 'warning' : 'healthy'),
+                'status_text' => $overdueCount > 0 ? 'Overdue' : ($revCount > 0 ? 'Due Soon' : 'On Track'),
+                'status_icon' => 'check',
+                'priority'    => 'high',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => ['delta' => 0, 'label' => '14-day review window', 'text' => '14-day review window', 'direction' => 'flat'],
+                'sparkline'   => [],
+                'href'        => '#deptGovernanceQueue',
+                'cta_hint'    => 'Inspect scheduled reviews',
+            ],
+            [
+                'key'         => 'dept_documents',
+                'label'       => 'Department Documents',
+                'value'       => $deptDocsCount,
+                'display'     => (string) $deptDocsCount,
+                'sub_note'    => sprintf('%d Confidential · %d total in scope', $deptConfCount, $totalDocs),
+                'severity'    => $deptDocsCount > 0 ? 'healthy' : 'warning',
+                'status_text' => $deptDocsCount > 0 ? 'Active' : 'Empty',
+                'status_icon' => 'file',
+                'priority'    => 'standard',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => $accessDelta,
+                'sparkline'   => [],
+                'href'        => app_url('documents/index.php'),
+                'cta_hint'    => 'Open Department Vault',
+            ],
+            $verifyCard,
+            $unauthCard,
+        ];
+    }
+
+    if ($role === 'Document Officer') {
+        $custodyStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM audit_logs
+             WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+               AND action_type IN ('DOC_UPLOAD', 'DOC_VERSION_UPLOAD')"
+        );
+        $custodyStmt->execute();
+        $custodyOps7d = (int) $custodyStmt->fetchColumn();
+
+        return [
+            $tamperCard,
+            [
+                'key'         => 'unverified_docs',
+                'label'       => 'Unverified Documents',
+                'value'       => $unverifiedDocs,
+                'display'     => (string) $unverifiedDocs,
+                'sub_note'    => $unverifiedDocs > 0 ? 'Awaiting SHA-256 baseline verification' : 'All custody files verified',
+                'severity'    => $unverifiedDocs > 0 ? 'warning' : 'healthy',
+                'status_text' => $unverifiedDocs > 0 ? 'Pending Check' : 'Up to Date',
+                'status_icon' => 'check',
+                'priority'    => 'high',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => ['delta' => 0, 'label' => 'Custody queue', 'text' => 'Custody queue', 'direction' => 'flat'],
+                'sparkline'   => [],
+                'href'        => app_url('documents/verify_integrity.php?status=Unverified'),
+                'cta_hint'    => 'Verify unverified files',
+            ],
+            $verifyCard,
+            [
+                'key'         => 'accessible_documents',
+                'label'       => 'Documents in Custody',
+                'value'       => $totalDocs,
+                'display'     => (string) $totalDocs,
+                'sub_note'    => 'Public, Internal, Confidential & cleared records',
+                'severity'    => $accessSeverity,
+                'status_text' => $totalDocs > 0 ? 'Custody Active' : 'Empty',
+                'status_icon' => 'file',
+                'priority'    => 'standard',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => $accessDelta,
+                'sparkline'   => [],
+                'href'        => app_url('documents/index.php'),
+                'cta_hint'    => 'Open Document Registry',
+            ],
+            [
+                'key'         => 'custody_uploads_7d',
+                'label'       => 'Uploads & Versions (7d)',
+                'value'       => $custodyOps7d,
+                'display'     => (string) $custodyOps7d,
+                'sub_note'    => 'New uploads & version revisions in last 7d',
+                'severity'    => 'healthy',
+                'status_text' => 'Active',
+                'status_icon' => 'upload',
+                'priority'    => 'standard',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => ['delta' => 0, 'label' => '7-day throughput', 'text' => '7-day throughput', 'direction' => 'flat'],
+                'sparkline'   => [],
+                'href'        => app_url('documents/upload.php'),
+                'cta_hint'    => 'Upload or version document',
+            ],
+        ];
+    }
+
+    if ($role === 'Auditor') {
+        $critStmt = $pdo->query(
+            "SELECT COUNT(*) FROM audit_logs
+             WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
+               AND severity = 'CRITICAL'"
+        );
+        $critical24h = (int) $critStmt->fetchColumn();
+
+        return [
+            [
+                'key'         => 'critical_events_24h',
+                'label'       => 'Critical Audit Events (24h)',
+                'value'       => $critical24h,
+                'display'     => (string) $critical24h,
+                'sub_note'    => $critical24h > 0 ? 'High-severity events logged across enterprise' : 'Zero critical events in last 24h',
+                'severity'    => $critical24h > 0 ? 'critical' : 'healthy',
+                'status_text' => $critical24h > 0 ? 'Review' : 'Healthy',
+                'status_icon' => 'alert',
+                'priority'    => 'critical',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => ['delta' => 0, 'label' => 'Enterprise audit log', 'text' => 'Enterprise audit log', 'direction' => 'flat'],
+                'sparkline'   => [],
+                'href'        => app_url('admin/audit_logs.php?preset=critical'),
+                'cta_hint'    => 'Inspect critical audit events',
+            ],
+            $unauthCard,
+            $tamperCard,
+            $failedCard,
+            $verifyCard,
+        ];
+    }
+
+    if ($role === 'Employee') {
+        return [
+            $accessCard,
+            [
+                'key'         => 'my_uploads',
+                'label'       => 'My Uploaded Documents',
+                'value'       => $myUploadsCount,
+                'display'     => (string) $myUploadsCount,
+                'sub_note'    => 'Documents you own or uploaded',
+                'severity'    => 'healthy',
+                'status_text' => $myUploadsCount > 0 ? 'Owned' : 'None yet',
+                'status_icon' => 'upload',
+                'priority'    => 'standard',
+                'scope_label' => $scope['scope_label'],
+                'delta'       => ['delta' => 0, 'label' => 'Personal contributions', 'text' => 'Personal contributions', 'direction' => 'flat'],
+                'sparkline'   => [],
+                'href'        => app_url('documents/index.php'),
+                'cta_hint'    => 'View your documents',
+            ],
+            $verifyCard,
+        ];
+    }
+
     return [
-        [
-            'key'         => 'tamper_alerts',
-            'label'       => 'Tamper Alerts',
-            'value'       => $compromisedDocs,
-            'display'     => (string) $compromisedDocs,
-            'sub_note'    => $compromisedDocs > 0
-                ? 'Active SHA-256 mismatch — downloads halted'
-                : 'Zero active hash mismatches',
-            'severity'    => $tamperSeverity,
-            'status_text' => $compromisedDocs > 0 ? 'Critical' : 'Healthy',
-            'status_icon' => $compromisedDocs > 0 ? 'alert' : 'check',
-            'priority'    => 'critical',
-            'scope_label' => $scope['scope_label'],
-            'delta'       => $tamperDelta,
-            'sparkline'   => array_values($sparkTamper),
-            'href'        => app_url('documents/verify_integrity.php?status=' . ($compromisedDocs > 0 ? 'Compromised' : 'Verified')),
-            'cta_hint'    => $compromisedDocs > 0 ? 'Investigate tampered file' : 'Inspect verification status',
-        ],
-        [
-            'key'         => 'unauthorized_attempts',
-            'label'       => 'Unauthorized Attempts (24h)',
-            'value'       => $unauth24h,
-            'display'     => (string) $unauth24h,
-            'sub_note'    => $unauth24h > 0
-                ? 'Blocked access, download, or upload rejections'
-                : 'No unauthorized attempts in last 24h',
-            'severity'    => $unauthSeverity,
-            'status_text' => $unauthSeverity === 'critical' ? 'Critical' : ($unauthSeverity === 'warning' ? 'Elevated' : 'Healthy'),
-            'status_icon' => $unauthSeverity === 'healthy' ? 'check' : 'lock',
-            'priority'    => 'critical',
-            'scope_label' => $scope['scope_label'],
-            'delta'       => $unauthDelta,
-            'sparkline'   => array_values($sparkUnauth),
-            'href'        => $unauthHref,
-            'cta_hint'    => 'Review blocked attempts',
-        ],
-        [
-            'key'         => 'failed_logins',
-            'label'       => 'Failed Logins (24h)',
-            'value'       => $fail24h,
-            'display'     => (string) $fail24h,
-            'sub_note'    => $lockedCount > 0
-                ? sprintf('%d locked account(s) requiring review', $lockedCount)
-                : ($fail24h > 0 ? 'Authentication failures monitored' : 'No failed logins in last 24h'),
-            'severity'    => $failSeverity,
-            'status_text' => $failSeverity === 'critical' ? 'Action Needed' : ($failSeverity === 'warning' ? 'Monitor' : 'Healthy'),
-            'status_icon' => $failSeverity === 'healthy' ? 'check' : 'alert',
-            'priority'    => 'high',
-            'scope_label' => $scope['scope_label'],
-            'delta'       => $failDelta,
-            'sparkline'   => array_values($sparkFailed),
-            'href'        => $failedHref,
-            'cta_hint'    => 'Inspect auth events',
-        ],
-        [
-            'key'         => 'integrity_verified',
-            'label'       => 'Integrity Verified',
-            'value'       => $verifiedDocs,
-            'display'     => $verifiedDocs . ' / ' . $totalDocs,
-            'sub_note'    => $totalDocs > 0
-                ? sprintf('%.1f%% SHA-256 intact in scope', $verifiedPct)
-                : 'No documents in scope',
-            'severity'    => $verifySeverity,
-            'status_text' => $verifySeverity === 'healthy' ? 'Verified' : 'Attention',
-            'status_icon' => $verifySeverity === 'healthy' ? 'check' : 'alert',
-            'priority'    => 'standard',
-            'scope_label' => $scope['scope_label'],
-            'delta'       => $verifyDelta,
-            'sparkline'   => array_values($sparkVerify),
-            'href'        => app_url('documents/verify_integrity.php?status=Verified'),
-            'cta_hint'    => 'Run SHA-256 verification',
-        ],
-        [
-            'key'         => 'accessible_documents',
-            'label'       => 'Accessible Documents',
-            'value'       => $totalDocs,
-            'display'     => (string) $totalDocs,
-            'sub_note'    => $scope['scope_detail'],
-            'severity'    => $accessSeverity,
-            'status_text' => $totalDocs > 0 ? 'Active' : 'Empty',
-            'status_icon' => 'file',
-            'priority'    => 'standard',
-            'scope_label' => $scope['scope_label'],
-            'delta'       => $accessDelta,
-            'sparkline'   => array_values($sparkAccess),
-            'href'        => app_url('documents/index.php?tab=authorized'),
-            'cta_hint'    => 'Open Document Vault',
-        ],
+        $tamperCard,
+        $unauthCard,
+        $failedCard,
+        $verifyCard,
+        $accessCard,
     ];
 }
 
