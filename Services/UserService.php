@@ -49,11 +49,11 @@ function fetch_user_assigned_permissions(PDO $pdo, int $userId): array
 }
 
 /**
- * Changes the authenticated user's own password after verifying their current password.
+ * Validates current password, confirmation match, and password strength without applying the change.
  *
  * @return array{ok: bool, errors: string[]}
  */
-function change_own_password(
+function validate_own_password_change(
     PDO $pdo,
     array $currentUser,
     string $currentPw,
@@ -89,8 +89,52 @@ function change_own_password(
 
     $errors = array_merge($errors, validate_password_strength($newPw, (string) $currentUser['username']));
 
-    if (!empty($errors)) {
-        return ['ok' => false, 'errors' => $errors];
+    return ['ok' => empty($errors), 'errors' => $errors];
+}
+
+/**
+ * Verifies a user's 4-digit MFA setup code with rate limiting for step-up authorization.
+ *
+ * @return array{ok: bool, error?: string}
+ */
+function verify_user_mfa_stepup(PDO $pdo, int $userId, string $mfaCode, string $auditContext = 'sensitive action'): array
+{
+    $rate = rate_limit_check($pdo, 'profile_mfa:' . $userId, 5, 300);
+    if (!$rate['allowed']) {
+        return ['ok' => false, 'error' => 'Too many failed MFA verification attempts. Please wait a few minutes.'];
+    }
+
+    $code = trim($mfaCode);
+    if (!preg_match('/^[0-9]{4}$/', $code)) {
+        return ['ok' => false, 'error' => 'Please enter your 4-digit MFA setup code.'];
+    }
+
+    $hashStmt = $pdo->prepare('SELECT mfa_code_hash FROM users WHERE user_id = :uid LIMIT 1');
+    $hashStmt->execute([':uid' => $userId]);
+    $mfaHash = (string) ($hashStmt->fetchColumn() ?: '');
+    if ($mfaHash === '' || !password_verify($code, $mfaHash)) {
+        audit_log($pdo, 'USER_UPDATED', sprintf('Failed 4-digit MFA verification for %s.', $auditContext), 'WARNING');
+        return ['ok' => false, 'error' => 'Invalid 4-digit MFA setup code.'];
+    }
+
+    return ['ok' => true];
+}
+
+/**
+ * Changes the authenticated user's own password after verifying their current password.
+ *
+ * @return array{ok: bool, errors: string[]}
+ */
+function change_own_password(
+    PDO $pdo,
+    array $currentUser,
+    string $currentPw,
+    string $newPw,
+    string $confirmPw
+): array {
+    $validation = validate_own_password_change($pdo, $currentUser, $currentPw, $newPw, $confirmPw);
+    if (!$validation['ok']) {
+        return $validation;
     }
 
     $newHash = hash_user_password($newPw);

@@ -20,6 +20,7 @@ $pageSubtitle = 'Manage your profile photo, password, active sessions, MFA statu
 $activeNav = 'profile';
 
 $pwErrors = [];
+$pwAuthErrors = [];
 $avatarErrors = [];
 $mfaErrors = [];
 $profileVerifyErrors = [];
@@ -37,6 +38,12 @@ $mfaEnableOtpVerifiedUntil = (int) ($_SESSION['mfa_enable_otp_verified'][$userId
 $isMfaEnableOtpVerified = $mfaEnableOtpVerifiedUntil > time();
 if (!$isMfaEnableOtpVerified && isset($_SESSION['mfa_enable_otp_verified'][$userId])) {
     unset($_SESSION['mfa_enable_otp_verified'][$userId]);
+}
+
+$pendingPwChange = $_SESSION['pending_password_change'][$userId] ?? null;
+if (is_array($pendingPwChange) && ((int) ($pendingPwChange['expires_at'] ?? 0)) <= time()) {
+    unset($_SESSION['pending_password_change'][$userId], $_SESSION['pw_otp_sent'][$userId]);
+    $pendingPwChange = null;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -132,36 +139,94 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         unset($_SESSION['mfa_enable_otp_sent'][$userId], $_SESSION['mfa_enable_otp_verified'][$userId]);
         redirect_to('profile.php');
     } elseif ($action === 'change_password') {
-        if (!$isProfileVerified && !$isAdmin) {
-            $pwErrors[] = 'Security verification required. Please verify your ' . ($mfaActive ? '4-digit MFA code' : 'Email OTP') . ' above before changing your password.';
-        } else {
-            $pwResult = change_own_password(
-                $pdo,
-                $currentUser,
-                (string) ($_POST['current_password'] ?? ''),
-                (string) ($_POST['new_password'] ?? ''),
-                (string) ($_POST['confirm_password'] ?? '')
-            );
+        $currentPw = (string) ($_POST['current_password'] ?? '');
+        $newPw = (string) ($_POST['new_password'] ?? '');
+        $confirmPw = (string) ($_POST['confirm_password'] ?? '');
 
-            if ($pwResult['ok']) {
-                // Revoke all other active sessions on password change
-                $curTokenHash = hash('sha256', session_id());
-                $revStmt = $pdo->prepare(
-                    'UPDATE user_sessions
-                     SET is_revoked = 1, revoked_at = NOW(), revoked_by = :uid
-                     WHERE user_id = :uid2 AND session_token_hash != :cur AND is_revoked = 0'
-                );
-                $revStmt->execute([
-                    ':uid'  => $userId,
-                    ':uid2' => $userId,
-                    ':cur'  => $curTokenHash,
-                ]);
-                unset($_SESSION['profile_verified'][$userId]);
-                flash_set('success', 'Your password has been updated and all other active sessions have been signed out.');
-                redirect_to('profile.php');
+        $validation = validate_own_password_change($pdo, $currentUser, $currentPw, $newPw, $confirmPw);
+        if (!$validation['ok']) {
+            $pwErrors = $validation['errors'];
+        } else {
+            $_SESSION['pending_password_change'][$userId] = [
+                'current_password' => $currentPw,
+                'new_password'     => $newPw,
+                'confirm_password' => $confirmPw,
+                'expires_at'       => time() + 600,
+            ];
+            $pendingPwChange = $_SESSION['pending_password_change'][$userId];
+
+            if (!$mfaActive) {
+                $otpSend = otp_send_profile_code($pdo, $currentUser, 'changing your password');
+                if ($otpSend['ok']) {
+                    $_SESSION['pw_otp_sent'][$userId] = [
+                        'masked_email' => (string) ($otpSend['masked_email'] ?? otp_mask_email((string) $currentUser['email'])),
+                        'sent_at'      => time(),
+                    ];
+                } elseif (empty($_SESSION['pw_otp_sent'][$userId])) {
+                    $pwAuthErrors[] = $otpSend['error'] ?? 'Unable to send verification OTP.';
+                }
             }
-            $pwErrors = $pwResult['errors'];
         }
+    } elseif ($action === 'authorize_password_change') {
+        if (!is_array($pendingPwChange) || ((int) ($pendingPwChange['expires_at'] ?? 0)) <= time()) {
+            unset($_SESSION['pending_password_change'][$userId], $_SESSION['pw_otp_sent'][$userId]);
+            $pendingPwChange = null;
+            $pwErrors[] = 'Password change authorization expired. Please submit your password change again.';
+        } else {
+            if ($mfaActive) {
+                $authRes = verify_user_mfa_stepup($pdo, $userId, (string) ($_POST['mfa_code'] ?? ''), 'password change');
+            } else {
+                $authRes = otp_verify_profile_code($pdo, $userId, (string) ($_POST['otp_code'] ?? ''));
+            }
+
+            if (!$authRes['ok']) {
+                $pwAuthErrors[] = $authRes['error'] ?? 'Verification failed.';
+            } else {
+                $pwResult = change_own_password(
+                    $pdo,
+                    $currentUser,
+                    (string) $pendingPwChange['current_password'],
+                    (string) $pendingPwChange['new_password'],
+                    (string) $pendingPwChange['confirm_password']
+                );
+                unset($_SESSION['pending_password_change'][$userId], $_SESSION['pw_otp_sent'][$userId], $_SESSION['profile_verified'][$userId]);
+                $pendingPwChange = null;
+
+                if ($pwResult['ok']) {
+                    $curTokenHash = hash('sha256', session_id());
+                    $revStmt = $pdo->prepare(
+                        'UPDATE user_sessions
+                         SET is_revoked = 1, revoked_at = NOW(), revoked_by = :uid
+                         WHERE user_id = :uid2 AND session_token_hash != :cur AND is_revoked = 0'
+                    );
+                    $revStmt->execute([
+                        ':uid'  => $userId,
+                        ':uid2' => $userId,
+                        ':cur'  => $curTokenHash,
+                    ]);
+                    flash_set('success', 'Identity verified. Your password has been updated and all other active sessions have been signed out.');
+                    redirect_to('profile.php');
+                }
+                $pwErrors = $pwResult['errors'];
+            }
+        }
+    } elseif ($action === 'resend_password_otp') {
+        if (is_array($pendingPwChange) && !$mfaActive) {
+            $otpSend = otp_send_profile_code($pdo, $currentUser, 'changing your password');
+            if ($otpSend['ok']) {
+                $_SESSION['pw_otp_sent'][$userId] = [
+                    'masked_email' => (string) ($otpSend['masked_email'] ?? otp_mask_email((string) $currentUser['email'])),
+                    'sent_at'      => time(),
+                ];
+                flash_set('success', sprintf('A new %d-digit verification OTP has been sent to %s.', OTP_CODE_LENGTH, $_SESSION['pw_otp_sent'][$userId]['masked_email']));
+            } else {
+                $pwAuthErrors[] = $otpSend['error'] ?? 'Unable to resend verification OTP.';
+            }
+        }
+    } elseif ($action === 'cancel_password_change') {
+        unset($_SESSION['pending_password_change'][$userId], $_SESSION['pw_otp_sent'][$userId]);
+        flash_set('info', 'Password change cancelled.');
+        redirect_to('profile.php');
     } elseif ($action === 'upload_avatar') {
         if (!$isProfileVerified) {
             $avatarErrors[] = 'Security verification required. Please verify your ' . ($mfaActive ? '4-digit MFA code' : 'Email OTP') . ' before updating your profile photo.';
@@ -830,12 +895,10 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                     <span id="pwMatchIndicator" class="text-xs" aria-live="polite"></span>
                 </div>
 
-                <button type="submit" class="btn btn-primary" <?= ($isProfileVerified || $isAdmin) ? '' : 'disabled' ?>>
+                <button type="submit" class="btn btn-primary">
                     <?= svg_icon('key', 'icon-xs') ?> Update Password Securely
                 </button>
-                <?php if (!$isProfileVerified && !$isAdmin): ?>
-                    <p class="text-xs text-muted mt-2 mb-0">Verify your <?= $mfaActive ? '4-digit MFA code' : 'Email OTP' ?> at the top of this page to enable password changes.</p>
-                <?php endif; ?>
+                <p class="text-xs text-muted mt-2 mb-0">Clicking Update Password Securely will open a verification popup for <?= $mfaActive ? 'your 4-digit MFA setup code' : 'an Email OTP' ?> before updating your password.</p>
             </form>
         </section>
 
@@ -957,5 +1020,81 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
         </div>
     </div>
 </div>
+
+<?php $pwOtpSent = $_SESSION['pw_otp_sent'][$userId] ?? null; ?>
+<?php if (is_array($pendingPwChange)): ?>
+<div class="modal-backdrop" id="pwAuthModal" role="dialog" aria-modal="true" aria-labelledby="pwAuthModalTitle">
+    <div class="modal-card">
+        <div class="modal-header modal-header--between">
+            <h2 id="pwAuthModalTitle" class="card-title"><?= svg_icon('lock', 'icon-xs') ?> Authorize Password Change</h2>
+            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="cancel_password_change">
+                <button type="submit" class="btn btn-secondary btn-sm modal-close-btn" aria-label="Cancel password change">&times; Cancel</button>
+            </form>
+        </div>
+
+        <p class="card-subtitle mb-3">
+            <?php if ($mfaActive): ?>
+                MFA is enabled on your account. Enter your 4-digit MFA setup code to authorize changing your password.
+            <?php else: ?>
+                Enter the <?= e(OTP_CODE_LENGTH) ?>-digit Email OTP sent to
+                <strong><?= e(is_array($pwOtpSent) ? ($pwOtpSent['masked_email'] ?? otp_mask_email((string) $currentUser['email'])) : otp_mask_email((string) $currentUser['email'])) ?></strong>
+                to authorize changing your password.
+            <?php endif; ?>
+        </p>
+
+        <?php if (!empty($pwAuthErrors)): ?>
+            <div class="alert alert-error mb-3" role="alert">
+                <span><?= e(implode(' ', $pwAuthErrors)) ?></span>
+            </div>
+        <?php endif; ?>
+
+        <form method="post" action="<?= e(app_url('profile.php')) ?>" autocomplete="off">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="authorize_password_change">
+            <div class="form-group">
+                <?php if ($mfaActive): ?>
+                    <label class="form-label" for="pw_auth_mfa_code">4-Digit MFA Setup Code <span class="required-mark">*</span></label>
+                    <input type="password"
+                           id="pw_auth_mfa_code"
+                           name="mfa_code"
+                           class="form-control"
+                           inputmode="numeric"
+                           pattern="[0-9]{4}"
+                           maxlength="4"
+                           required
+                           autofocus
+                           placeholder="Enter 4-digit MFA code">
+                <?php else: ?>
+                    <label class="form-label" for="pw_auth_otp_code"><?= e(OTP_CODE_LENGTH) ?>-Digit Email OTP <span class="required-mark">*</span></label>
+                    <input type="text"
+                           id="pw_auth_otp_code"
+                           name="otp_code"
+                           class="form-control"
+                           inputmode="numeric"
+                           pattern="[0-9]{<?= e(OTP_CODE_LENGTH) ?>}"
+                           maxlength="<?= e(OTP_CODE_LENGTH) ?>"
+                           required
+                           autofocus
+                           placeholder="Enter <?= e(OTP_CODE_LENGTH) ?>-digit OTP">
+                <?php endif; ?>
+            </div>
+            <div class="btn-row" style="justify-content:flex-end;">
+                <?php if (!$mfaActive): ?>
+                    <button type="submit" form="resendPwOtpForm" class="btn btn-secondary btn-sm">Resend OTP</button>
+                <?php endif; ?>
+                <button type="submit" class="btn btn-primary btn-sm">Verify &amp; Update Password</button>
+            </div>
+        </form>
+        <?php if (!$mfaActive): ?>
+            <form id="resendPwOtpForm" method="post" action="<?= e(app_url('profile.php')) ?>" class="is-hidden">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="resend_password_otp">
+            </form>
+        <?php endif; ?>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php include APP_ROOT . '/includes/footer.php'; ?>

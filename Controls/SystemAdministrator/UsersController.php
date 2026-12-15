@@ -59,6 +59,15 @@ $activeNav = 'users';
 
 $departments = fetch_departments($pdo);
 $errors = [];
+$resetAuthErrors = [];
+
+$adminId = (int) $currentUser['user_id'];
+$adminMfaActive = ((int) ($currentUser['mfa_enabled'] ?? 0) === 1) && !empty($currentUser['has_mfa_code']);
+$pendingPwReset = $_SESSION['admin_pending_pw_reset'][$adminId] ?? null;
+if (is_array($pendingPwReset) && ((int) ($pendingPwReset['expires_at'] ?? 0)) <= time()) {
+    unset($_SESSION['admin_pending_pw_reset'][$adminId], $_SESSION['admin_pw_otp_sent'][$adminId]);
+    $pendingPwReset = null;
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require_valid();
@@ -404,6 +413,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!empty($pwErrs)) {
                 $errors = array_merge($errors, $pwErrs);
             } else {
+                $_SESSION['admin_pending_pw_reset'][$adminId] = [
+                    'target_user_id'  => $targetId,
+                    'target_username' => (string) $target['username'],
+                    'temp_password'   => $tempPw,
+                    'expires_at'      => time() + 600,
+                ];
+                $pendingPwReset = $_SESSION['admin_pending_pw_reset'][$adminId];
+
+                if (!$adminMfaActive) {
+                    $otpSend = otp_send_profile_code($pdo, $currentUser, 'resetting password for ' . $target['username']);
+                    if ($otpSend['ok']) {
+                        $_SESSION['admin_pw_otp_sent'][$adminId] = [
+                            'masked_email' => (string) ($otpSend['masked_email'] ?? otp_mask_email((string) $currentUser['email'])),
+                            'sent_at'      => time(),
+                        ];
+                    } elseif (empty($_SESSION['admin_pw_otp_sent'][$adminId])) {
+                        $resetAuthErrors[] = $otpSend['error'] ?? 'Unable to send verification OTP.';
+                    }
+                }
+            }
+        }
+    } elseif ($action === 'authorize_reset_password') {
+        if (!is_array($pendingPwReset) || ((int) ($pendingPwReset['expires_at'] ?? 0)) <= time()) {
+            unset($_SESSION['admin_pending_pw_reset'][$adminId], $_SESSION['admin_pw_otp_sent'][$adminId]);
+            $pendingPwReset = null;
+            $errors[] = 'Password reset authorization expired. Please submit the password reset again.';
+        } else {
+            if ($adminMfaActive) {
+                $authRes = verify_user_mfa_stepup($pdo, $adminId, (string) ($_POST['mfa_code'] ?? ''), 'admin user password reset');
+            } else {
+                $authRes = otp_verify_profile_code($pdo, $adminId, (string) ($_POST['otp_code'] ?? ''));
+            }
+
+            if (!$authRes['ok']) {
+                $resetAuthErrors[] = $authRes['error'] ?? 'Verification failed.';
+            } else {
+                $targetId = (int) $pendingPwReset['target_user_id'];
+                $targetUsername = (string) $pendingPwReset['target_username'];
+                $tempPw = (string) $pendingPwReset['temp_password'];
+
                 $upd = $pdo->prepare(
                     'UPDATE users
                      SET password_hash = :hash, must_change_password = 1, password_changed_at = NOW(),
@@ -417,17 +466,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 audit_log(
                     $pdo,
                     'USER_UPDATED',
-                    sprintf('Administrator reset password for "%s" and flagged mandatory password change.', $target['username']),
+                    sprintf('Administrator reset password for "%s" after %s verification and flagged mandatory password change.', $targetUsername, $adminMfaActive ? 'MFA' : 'Email OTP'),
                     'WARNING',
                     null,
-                    (int) $currentUser['user_id'],
+                    $adminId,
                     (string) $currentUser['username'],
                     $targetId
                 );
-                flash_set('success', sprintf('Temporary password set for "%s": %s (must be changed on next sign-in).', $target['username'], $tempPw));
+                unset($_SESSION['admin_pending_pw_reset'][$adminId], $_SESSION['admin_pw_otp_sent'][$adminId]);
+                flash_set('success', sprintf('Identity verified. Temporary password set for "%s": %s (must be changed on next sign-in).', $targetUsername, $tempPw));
                 redirect_to('admin/users.php');
             }
         }
+    } elseif ($action === 'resend_reset_password_otp') {
+        if (is_array($pendingPwReset) && !$adminMfaActive) {
+            $otpSend = otp_send_profile_code($pdo, $currentUser, 'resetting password for ' . (string) $pendingPwReset['target_username']);
+            if ($otpSend['ok']) {
+                $_SESSION['admin_pw_otp_sent'][$adminId] = [
+                    'masked_email' => (string) ($otpSend['masked_email'] ?? otp_mask_email((string) $currentUser['email'])),
+                    'sent_at'      => time(),
+                ];
+                flash_set('success', sprintf('A new %d-digit verification OTP has been sent to %s.', OTP_CODE_LENGTH, $_SESSION['admin_pw_otp_sent'][$adminId]['masked_email']));
+            } else {
+                $resetAuthErrors[] = $otpSend['error'] ?? 'Unable to resend verification OTP.';
+            }
+        }
+    } elseif ($action === 'cancel_reset_password') {
+        unset($_SESSION['admin_pending_pw_reset'][$adminId], $_SESSION['admin_pw_otp_sent'][$adminId]);
+        flash_set('info', 'Password reset cancelled.');
+        redirect_to('admin/users.php');
     }
 }
 
@@ -1108,5 +1175,82 @@ $editMfaLabel = $editMfaOn ? 'Enabled' : 'Off';
         </form>
     </div>
 </div>
+
+<?php $adminPwOtpSent = $_SESSION['admin_pw_otp_sent'][$adminId] ?? null; ?>
+<?php if (is_array($pendingPwReset)): ?>
+<div class="modal-backdrop" id="adminPwAuthModal" role="dialog" aria-modal="true" aria-labelledby="adminPwAuthModalTitle">
+    <div class="modal-card">
+        <div class="modal-header modal-header--between">
+            <h2 id="adminPwAuthModalTitle" class="card-title"><?= svg_icon('lock', 'icon-xs') ?> Authorize Password Reset</h2>
+            <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="cancel_reset_password">
+                <button type="submit" class="btn btn-secondary btn-sm modal-close-btn" aria-label="Cancel password reset">&times; Cancel</button>
+            </form>
+        </div>
+
+        <p class="card-subtitle mb-3">
+            <?php if ($adminMfaActive): ?>
+                MFA is enabled on your administrator account. Enter your 4-digit MFA setup code to authorize resetting the password for
+                <strong><?= e($pendingPwReset['target_username'] ?? '') ?></strong>.
+            <?php else: ?>
+                Enter the <?= e(OTP_CODE_LENGTH) ?>-digit Email OTP sent to
+                <strong><?= e(is_array($adminPwOtpSent) ? ($adminPwOtpSent['masked_email'] ?? otp_mask_email((string) $currentUser['email'])) : otp_mask_email((string) $currentUser['email'])) ?></strong>
+                to authorize resetting the password for <strong><?= e($pendingPwReset['target_username'] ?? '') ?></strong>.
+            <?php endif; ?>
+        </p>
+
+        <?php if (!empty($resetAuthErrors)): ?>
+            <div class="alert alert-error mb-3" role="alert">
+                <span><?= e(implode(' ', $resetAuthErrors)) ?></span>
+            </div>
+        <?php endif; ?>
+
+        <form method="post" action="<?= e(app_url('admin/users.php')) ?>" autocomplete="off">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="authorize_reset_password">
+            <div class="form-group">
+                <?php if ($adminMfaActive): ?>
+                    <label class="form-label" for="admin_pw_auth_mfa_code">4-Digit MFA Setup Code <span class="required-mark">*</span></label>
+                    <input type="password"
+                           id="admin_pw_auth_mfa_code"
+                           name="mfa_code"
+                           class="form-control"
+                           inputmode="numeric"
+                           pattern="[0-9]{4}"
+                           maxlength="4"
+                           required
+                           autofocus
+                           placeholder="Enter 4-digit MFA code">
+                <?php else: ?>
+                    <label class="form-label" for="admin_pw_auth_otp_code"><?= e(OTP_CODE_LENGTH) ?>-Digit Email OTP <span class="required-mark">*</span></label>
+                    <input type="text"
+                           id="admin_pw_auth_otp_code"
+                           name="otp_code"
+                           class="form-control"
+                           inputmode="numeric"
+                           pattern="[0-9]{<?= e(OTP_CODE_LENGTH) ?>}"
+                           maxlength="<?= e(OTP_CODE_LENGTH) ?>"
+                           required
+                           autofocus
+                           placeholder="Enter <?= e(OTP_CODE_LENGTH) ?>-digit OTP">
+                <?php endif; ?>
+            </div>
+            <div class="btn-row" style="justify-content:flex-end;">
+                <?php if (!$adminMfaActive): ?>
+                    <button type="submit" form="resendAdminResetOtpForm" class="btn btn-secondary btn-sm">Resend OTP</button>
+                <?php endif; ?>
+                <button type="submit" class="btn btn-warning btn-sm">Verify &amp; Set Temporary Password</button>
+            </div>
+        </form>
+        <?php if (!$adminMfaActive): ?>
+            <form id="resendAdminResetOtpForm" method="post" action="<?= e(app_url('admin/users.php')) ?>" class="is-hidden">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="resend_reset_password_otp">
+            </form>
+        <?php endif; ?>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php include APP_ROOT . '/includes/footer.php'; ?>
