@@ -49,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'masked_email' => (string) ($otpSend['masked_email'] ?? otp_mask_email((string) $currentUser['email'])),
                 'sent_at'      => time(),
             ];
-            flash_set('success', 'A 6-digit verification OTP has been sent to ' . $_SESSION['profile_otp_sent'][$userId]['masked_email'] . '.');
+            flash_set('success', sprintf('A %d-digit verification OTP has been sent to %s.', OTP_CODE_LENGTH, $_SESSION['profile_otp_sent'][$userId]['masked_email']));
         } else {
             flash_set('error', $otpSend['error'] ?? 'Unable to send verification OTP.');
         }
@@ -438,10 +438,10 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                                    name="otp_code"
                                    class="form-control"
                                    inputmode="numeric"
-                                   pattern="[0-9]{6}"
-                                   maxlength="6"
+                                   pattern="[0-9]{<?= e(OTP_CODE_LENGTH) ?>}"
+                                   maxlength="<?= e(OTP_CODE_LENGTH) ?>"
                                    required
-                                   placeholder="6-digit OTP (<?= e($profileOtpSent['masked_email'] ?? '') ?>)"
+                                   placeholder="<?= e(OTP_CODE_LENGTH) ?>-digit OTP (<?= e($profileOtpSent['masked_email'] ?? '') ?>)"
                                    style="width:210px;height:34px;padding:6px 10px;">
                             <button type="submit" class="btn btn-primary btn-sm">Verify Email OTP</button>
                         </form>
@@ -665,7 +665,7 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                             </form>
                         <?php elseif (is_array($mfaEnableOtpSent)): ?>
                             <p class="text-xs text-muted mb-2">
-                                Enter the 6-digit OTP sent to <strong><?= e($mfaEnableOtpSent['masked_email'] ?? '') ?></strong> before configuring your 4-digit MFA code:
+                                Enter the <?= e(OTP_CODE_LENGTH) ?>-digit OTP sent to <strong><?= e($mfaEnableOtpSent['masked_email'] ?? '') ?></strong> before configuring your 4-digit MFA code:
                             </p>
                             <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
                                 <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form" autocomplete="off">
@@ -676,10 +676,10 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                                                name="mfa_otp_code"
                                                class="form-control"
                                                inputmode="numeric"
-                                               pattern="[0-9]{6}"
-                                               maxlength="6"
+                                               pattern="[0-9]{<?= e(OTP_CODE_LENGTH) ?>}"
+                                               maxlength="<?= e(OTP_CODE_LENGTH) ?>"
                                                required
-                                               placeholder="6-digit Email OTP"
+                                               placeholder="<?= e(OTP_CODE_LENGTH) ?>-digit Email OTP"
                                                style="width:165px;">
                                         <button type="submit" class="btn btn-primary btn-sm">Verify OTP</button>
                                     </div>
