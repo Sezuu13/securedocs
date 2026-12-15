@@ -438,7 +438,7 @@ include APP_ROOT . '/includes/header.php';
                                     <p class="empty-panel-desc">Try clearing active filters, broadening your search terms, or uploading a new record to the vault.</p>
                                     <div class="btn-row">
                                         <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Reset Filters</a>
-                                        <?php if ($currentUser['role'] !== 'Auditor'): ?>
+                                        <?php if (can_upload_document($currentUser)): ?>
                                             <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn btn-primary btn-sm">
                                                 <?= svg_icon('upload', 'icon-xs') ?> Upload Document
                                             </a>

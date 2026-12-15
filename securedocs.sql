@@ -17,8 +17,11 @@ SET FOREIGN_KEY_CHECKS = 0;
 -- Drop triggers first if re-importing
 DROP TRIGGER IF EXISTS `trg_audit_logs_no_update`;
 DROP TRIGGER IF EXISTS `trg_audit_logs_no_delete`;
+DROP TRIGGER IF EXISTS `trg_audit_ack_no_update`;
+DROP TRIGGER IF EXISTS `trg_audit_ack_no_delete`;
 
 -- Drop tables in safe order
+DROP TABLE IF EXISTS `user_otps`;
 DROP TABLE IF EXISTS `audit_acknowledgements`;
 DROP TABLE IF EXISTS `api_rate_limits`;
 DROP TABLE IF EXISTS `retention_policies`;

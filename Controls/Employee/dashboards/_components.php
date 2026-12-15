@@ -245,7 +245,7 @@ function render_dashboard_docs_panel(
                             <div class="empty-panel">
                                 <?= svg_icon('file', 'icon-md') ?>
                                 <p>No authorized documents match your current clearance.</p>
-                                <?php if ($currentUser['role'] !== 'Auditor'): ?>
+                                <?php if (can_upload_document($currentUser)): ?>
                                     <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn btn-primary btn-sm">Upload First Document</a>
                                 <?php endif; ?>
                             </div>

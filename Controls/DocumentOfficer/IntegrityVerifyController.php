@@ -25,7 +25,13 @@ $canQuarantine = in_array($currentUser['role'], ['System Administrator', 'Docume
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require_valid();
 
-    $mode = (string) ($_POST['mode'] ?? 'single');
+    $mode = (string) ($_POST['mode'] ?? '');
+    if ($mode === '' && (string) ($_POST['action'] ?? '') === 'verify_selected') {
+        $mode = 'batch';
+    }
+    if ($mode === '') {
+        $mode = 'single';
+    }
 
     if ($mode === 'quarantine') {
         $docId = isset($_POST['document_id']) && ctype_digit((string) $_POST['document_id']) ? (int) $_POST['document_id'] : 0;
@@ -239,7 +245,7 @@ foreach ($results as $res) {
     }
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($results)) {
-    $runType = (($_POST['mode'] ?? 'single') === 'batch') ? 'Batch' : 'On-Demand';
+    $runType = ($mode === 'batch') ? 'Batch' : 'On-Demand';
     record_integrity_run(
         $pdo,
         $runType,

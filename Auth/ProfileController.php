@@ -13,6 +13,7 @@ if (!defined('SECUREDOCS_LOADED')) {
 $currentUser = require_login();
 $pdo = get_db();
 $userId = (int) $currentUser['user_id'];
+$isAdmin = (($currentUser['role'] ?? '') === 'System Administrator');
 
 $pageTitle = 'My Profile & Account Security';
 $pageSubtitle = 'Manage your profile photo, password, active sessions, MFA status, and clearance permissions.';
@@ -73,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     } else {
                         $_SESSION['profile_verified'][$userId] = time() + 600;
                         audit_log($pdo, 'USER_UPDATED', 'Verified 4-digit MFA code to unlock profile changes.', 'INFO');
-                        flash_set('success', 'MFA verified. Profile changes are unlocked for 10 minutes.');
+                        flash_set('success', 'MFA verified. You may now save one profile change.');
                         redirect_to('profile.php');
                     }
                 }
@@ -85,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['profile_verified'][$userId] = time() + 600;
                 unset($_SESSION['profile_otp_sent'][$userId]);
                 audit_log($pdo, 'USER_UPDATED', 'Verified Email OTP to unlock profile changes.', 'INFO');
-                flash_set('success', 'Email OTP verified. Profile changes are unlocked for 10 minutes.');
+                flash_set('success', 'Email OTP verified. You may now save one profile change.');
                 redirect_to('profile.php');
             } else {
                 $profileVerifyErrors[] = $otpRes['error'] ?? 'Invalid Email OTP.';
@@ -131,7 +132,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         unset($_SESSION['mfa_enable_otp_sent'][$userId], $_SESSION['mfa_enable_otp_verified'][$userId]);
         redirect_to('profile.php');
     } elseif ($action === 'change_password') {
-        if (!$isProfileVerified) {
+        if (!$isProfileVerified && !$isAdmin) {
             $pwErrors[] = 'Security verification required. Please verify your ' . ($mfaActive ? '4-digit MFA code' : 'Email OTP') . ' above before changing your password.';
         } else {
             $pwResult = change_own_password(
@@ -155,6 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':uid2' => $userId,
                     ':cur'  => $curTokenHash,
                 ]);
+                unset($_SESSION['profile_verified'][$userId]);
                 flash_set('success', 'Your password has been updated and all other active sessions have been signed out.');
                 redirect_to('profile.php');
             }
@@ -239,6 +241,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         $upd = $pdo->prepare('UPDATE users SET avatar_path = :p, avatar_updated_at = NOW() WHERE user_id = :uid');
                                         $upd->execute([':p' => $newRel, ':uid' => $userId]);
 
+                                        unset($_SESSION['profile_verified'][$userId]);
                                         audit_log($pdo, 'PROFILE_PHOTO_UPDATED', 'Updated profile photo (re-encoded 512x512 JPEG).', 'INFO');
                                         flash_set('success', 'Profile photo updated.');
                                         redirect_to('profile.php');
@@ -263,6 +266,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $upd = $pdo->prepare('UPDATE users SET avatar_path = NULL, avatar_updated_at = NOW() WHERE user_id = :uid');
             $upd->execute([':uid' => $userId]);
+            unset($_SESSION['profile_verified'][$userId]);
             audit_log($pdo, 'PROFILE_PHOTO_UPDATED', 'Removed profile photo.', 'INFO');
             flash_set('info', 'Profile photo removed.');
             redirect_to('profile.php');
@@ -279,6 +283,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                      WHERE session_pk = :pk AND user_id = :uid2 AND is_revoked = 0'
                 );
                 $stmt->execute([':uid' => $userId, ':pk' => $sessionPk, ':uid2' => $userId]);
+                unset($_SESSION['profile_verified'][$userId]);
                 audit_log($pdo, 'SESSION_REVOKED', sprintf('Revoked active session #%d from profile.', $sessionPk), 'INFO');
                 flash_set('success', 'Selected session has been revoked.');
             }
@@ -295,6 +300,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  WHERE user_id = :uid2 AND session_token_hash != :cur AND is_revoked = 0'
             );
             $stmt->execute([':uid' => $userId, ':uid2' => $userId, ':cur' => $curTokenHash]);
+            unset($_SESSION['profile_verified'][$userId]);
             audit_log($pdo, 'SESSION_REVOKED', 'Revoked all other active sessions from profile.', 'INFO');
             flash_set('success', 'All other active sessions have been signed out.');
             redirect_to('profile.php');
@@ -323,7 +329,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                      WHERE user_id = :uid'
                 );
                 $stmt->execute([':hash' => $codeHash, ':uid' => $userId]);
-                unset($_SESSION['mfa_enable_otp_verified'][$userId], $_SESSION['mfa_enable_otp_sent'][$userId]);
+                unset($_SESSION['mfa_enable_otp_verified'][$userId], $_SESSION['mfa_enable_otp_sent'][$userId], $_SESSION['profile_verified'][$userId]);
                 audit_log(
                     $pdo,
                     'USER_UPDATED',
@@ -352,7 +358,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  WHERE user_id = :uid'
             );
             $stmt->execute([':uid' => $userId]);
-            unset($_SESSION['mfa_enable_otp_verified'][$userId], $_SESSION['mfa_enable_otp_sent'][$userId]);
+            unset($_SESSION['mfa_enable_otp_verified'][$userId], $_SESSION['mfa_enable_otp_sent'][$userId], $_SESSION['profile_verified'][$userId]);
             audit_log($pdo, 'USER_UPDATED', 'Disabled MFA on own account; reverted to Email OTP authentication.', 'INFO');
             flash_set('info', 'MFA disabled. Email OTP is now your main 2-step authentication.');
             redirect_to('profile.php');
@@ -473,7 +479,7 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
     <div class="callout profile-unlocked-bar" role="status">
         <span class="profile-unlocked-label">
             <?= svg_icon('check', 'icon-xs') ?>
-            <strong>Identity Verified</strong> — Profile modifications are unlocked for ~<?= e($remainingMins) ?> min.
+            <strong>Identity Verified</strong> — Unlocked for your next profile save (OTP/MFA will be required again after saving).
         </span>
         <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
             <?= csrf_field() ?>
@@ -824,10 +830,10 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                     <span id="pwMatchIndicator" class="text-xs" aria-live="polite"></span>
                 </div>
 
-                <button type="submit" class="btn btn-primary" <?= $isProfileVerified ? '' : 'disabled' ?>>
+                <button type="submit" class="btn btn-primary" <?= ($isProfileVerified || $isAdmin) ? '' : 'disabled' ?>>
                     <?= svg_icon('key', 'icon-xs') ?> Update Password Securely
                 </button>
-                <?php if (!$isProfileVerified): ?>
+                <?php if (!$isProfileVerified && !$isAdmin): ?>
                     <p class="text-xs text-muted mt-2 mb-0">Verify your <?= $mfaActive ? '4-digit MFA code' : 'Email OTP' ?> at the top of this page to enable password changes.</p>
                 <?php endif; ?>
             </form>
