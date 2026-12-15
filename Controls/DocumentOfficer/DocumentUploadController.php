@@ -141,14 +141,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $titleLen = mb_strlen($form['title']);
 $descLen  = mb_strlen($form['description']);
-$formatGroups = [
-    ['label' => 'Documents',     'exts' => 'PDF, DOC, DOCX, ODT, RTF'],
-    ['label' => 'Spreadsheets',  'exts' => 'XLSX, XLS, ODS, CSV, TSV, JSON'],
-    ['label' => 'Presentations', 'exts' => 'PPTX, PPT, ODP'],
-    ['label' => 'Text & Logs',   'exts' => 'TXT, MD, LOG'],
-    ['label' => 'Images',        'exts' => 'PNG, JPG, GIF, WEBP, BMP, TIFF'],
-    ['label' => 'Archives',      'exts' => 'ZIP, 7Z, RAR, GZ, TAR, MSG'],
-];
 
 include APP_ROOT . '/includes/header.php';
 ?>
@@ -324,7 +316,7 @@ include APP_ROOT . '/includes/header.php';
                          role="button"
                          tabindex="0"
                          aria-label="Choose a file or drag and drop it here. Maximum size 10 MB."
-                         aria-describedby="dropzone-formats file-error">
+                         aria-describedby="file-error">
                         <input type="file"
                                id="document_file"
                                name="document_file"
@@ -358,24 +350,13 @@ include APP_ROOT . '/includes/header.php';
                     </div>
 
                     <div id="file-error" class="form-error" data-file-error role="alert"><?= e($fieldErrors['document_file'] ?? '') ?></div>
-
-                    <div id="dropzone-formats" class="format-chips-wrap" aria-label="Allowed file formats">
-                        <span class="format-chips-label">Allowed formats:</span>
-                        <div class="format-chips">
-                            <?php foreach ($formatGroups as $grp): ?>
-                                <span class="format-chip" title="<?= e($grp['label'] . ': ' . $grp['exts']) ?>">
-                                    <strong><?= e($grp['label']) ?>:</strong> <?= e($grp['exts']) ?>
-                                </span>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
                 </div>
             </fieldset>
 
             <div class="upload-progress is-hidden" data-upload-progress role="status" aria-live="polite">
                 <div class="upload-progress-header">
                     <span class="upload-spinner" aria-hidden="true"></span>
-                    <span class="upload-progress-text">Validating MIME type, computing SHA-256 baseline, and storing securely&hellip;</span>
+                    <span class="upload-progress-text">Uploading document&hellip;</span>
                 </div>
                 <div class="upload-progress-track">
                     <div class="upload-progress-bar"></div>
@@ -385,58 +366,49 @@ include APP_ROOT . '/includes/header.php';
             <div class="btn-row upload-actions">
                 <button type="submit" class="btn btn-primary" data-submit-btn>
                     <?= svg_icon('upload', 'icon-xs') ?>
-                    <span data-submit-label>Validate, Hash &amp; Upload</span>
+                    <span data-submit-label>Upload</span>
                 </button>
                 <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary">Cancel</a>
             </div>
         </form>
     </section>
 
-    <aside class="upload-guides-sticky" aria-label="Security Pipeline and Classification Guides">
-        <section class="card card-brand-top">
-            <h2 class="card-title mb-1">Upload Security Pipeline</h2>
-            <p class="guide-lead">Every submitted file passes 6 mandatory controls before storage:</p>
+    <aside class="upload-guides-sticky" aria-label="Submission Checklist and Classification Guides">
+        <section class="card card-brand-top" data-submission-checklist>
+            <div class="checklist-header">
+                <h2 class="card-title mb-0">Submission Checklist</h2>
+                <span class="checklist-progress-pill" data-checklist-progress aria-live="polite">0 / 3</span>
+            </div>
+            <p class="guide-lead">Updates automatically as you complete each section:</p>
             <ol class="security-timeline">
-                <li class="security-timeline-item">
-                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('alert', 'icon-xs') ?></span>
+                <li class="security-timeline-item is-active" data-checklist-step="details">
+                    <span class="security-timeline-icon" aria-hidden="true">
+                        <span class="step-num">1</span>
+                        <span class="step-check">&#10003;</span>
+                    </span>
                     <div class="security-timeline-body">
-                        <div class="security-timeline-title">Size Verification</div>
-                        <div class="security-timeline-desc">Enforces &le; 10 MB limit server-side.</div>
+                        <div class="security-timeline-title">Document Details</div>
+                        <div class="security-timeline-desc">Enter a title (3&ndash;180 chars) and summary.</div>
                     </div>
                 </li>
-                <li class="security-timeline-item">
-                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('shield', 'icon-xs') ?></span>
+                <li class="security-timeline-item" data-checklist-step="classification">
+                    <span class="security-timeline-icon" aria-hidden="true">
+                        <span class="step-num">2</span>
+                        <span class="step-check">&#10003;</span>
+                    </span>
                     <div class="security-timeline-body">
-                        <div class="security-timeline-title">Allowlist &amp; Extension Check</div>
-                        <div class="security-timeline-desc">Blocks unapproved types and double extensions.</div>
+                        <div class="security-timeline-title">Classification &amp; Ownership</div>
+                        <div class="security-timeline-desc">Confirm category, sensitivity tier, and department.</div>
                     </div>
                 </li>
-                <li class="security-timeline-item">
-                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('search', 'icon-xs') ?></span>
+                <li class="security-timeline-item" data-checklist-step="file">
+                    <span class="security-timeline-icon" aria-hidden="true">
+                        <span class="step-num">3</span>
+                        <span class="step-check">&#10003;</span>
+                    </span>
                     <div class="security-timeline-body">
-                        <div class="security-timeline-title">True MIME Inspection</div>
-                        <div class="security-timeline-desc">Server-side <code>finfo</code> content-type check.</div>
-                    </div>
-                </li>
-                <li class="security-timeline-item">
-                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('file', 'icon-xs') ?></span>
-                    <div class="security-timeline-body">
-                        <div class="security-timeline-title">Magic-Byte Signature</div>
-                        <div class="security-timeline-desc">Validates binary file header against extension.</div>
-                    </div>
-                </li>
-                <li class="security-timeline-item">
-                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('lock', 'icon-xs') ?></span>
-                    <div class="security-timeline-body">
-                        <div class="security-timeline-title">Protected Storage</div>
-                        <div class="security-timeline-desc">Randomized non-executable <code>.sdoc</code> filename.</div>
-                    </div>
-                </li>
-                <li class="security-timeline-item">
-                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('key', 'icon-xs') ?></span>
-                    <div class="security-timeline-body">
-                        <div class="security-timeline-title">SHA-256 Baseline</div>
-                        <div class="security-timeline-desc">Cryptographic hash recorded for integrity checks.</div>
+                        <div class="security-timeline-title">File Attachment</div>
+                        <div class="security-timeline-desc">Attach a valid file up to 10 MB.</div>
                     </div>
                 </li>
             </ol>

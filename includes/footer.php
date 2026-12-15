@@ -6,11 +6,6 @@
 declare(strict_types=1);
 ?>
         </main>
-
-        <footer class="app-footer">
-            <span><?= e(APP_NAME) ?> v<?= e(APP_VERSION) ?> — Local Isolated IAS Security Environment</span>
-            <span>SHA-256 Verified &middot; RBAC Enforced &middot; Immutable Audit Trail</span>
-        </footer>
     </div>
 </div>
 

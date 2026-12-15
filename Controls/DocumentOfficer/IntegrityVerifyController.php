@@ -13,7 +13,7 @@ if (!defined('SECUREDOCS_LOADED')) {
 $currentUser = require_login();
 $pdo = get_db();
 
-$pageTitle = 'SHA-256 Integrity Verification';
+$pageTitle = 'Integrity Verification';
 $pageSubtitle = 'Recalculate cryptographic file digests and compare against recorded baselines.';
 $activeNav = 'integrity';
 

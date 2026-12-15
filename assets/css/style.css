@@ -25,6 +25,7 @@
     --brand-primary: #1d4ed8;
     --brand-primary-hover: #1e40af;
     --brand-soft: #eff6ff;
+    --brand-gradient: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
     --on-brand: #ffffff;
 
     --success: #047857;
@@ -2509,6 +2510,7 @@ textarea.form-control {
     --brand-primary: #60a5fa;
     --brand-primary-hover: #3b82f6;
     --brand-soft: #172554;
+    --brand-gradient: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
     --on-brand: #ffffff;
 
     --success: #34d399;
@@ -4485,9 +4487,8 @@ textarea.form-control {
 }
 
 .upload-section-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+    display: block;
+    width: 100%;
     padding: 0;
     margin-bottom: 16px;
 }
@@ -4496,19 +4497,22 @@ textarea.form-control {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    vertical-align: middle;
     width: 26px;
     height: 26px;
+    margin-right: 10px;
     border-radius: 999px;
     background: var(--brand-gradient);
     color: #ffffff;
     font-size: 13px;
     font-weight: 700;
     line-height: 1;
-    flex-shrink: 0;
     box-shadow: 0 2px 6px rgba(29, 78, 216, 0.25);
 }
 
 .upload-section-title {
+    display: inline-block;
+    vertical-align: middle;
     font-size: 15px;
     font-weight: 700;
     color: var(--text-primary);
@@ -4822,6 +4826,34 @@ textarea.form-control {
     line-height: 1.45;
 }
 
+.checklist-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.checklist-progress-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--neutral-bg);
+    color: var(--neutral-text);
+    border: 1px solid var(--neutral-border);
+    white-space: nowrap;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.checklist-progress-pill.is-ready {
+    background: var(--success-bg);
+    color: var(--on-success);
+    border-color: var(--success-border);
+}
+
 .security-timeline {
     list-style: none;
     margin: 0;
@@ -4859,10 +4891,42 @@ textarea.form-control {
     width: 28px;
     height: 28px;
     border-radius: 999px;
-    background: var(--brand-soft);
-    border: 1px solid var(--info-border);
-    color: var(--brand-primary);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-strong);
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 700;
     flex-shrink: 0;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.security-timeline-icon .step-check {
+    display: none;
+}
+
+.security-timeline-item.is-active .security-timeline-icon {
+    background: var(--brand-gradient);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(29, 78, 216, 0.25);
+}
+
+.security-timeline-item.is-complete .security-timeline-icon {
+    background: var(--success-bg);
+    border-color: var(--success-border);
+    color: var(--success);
+}
+
+.security-timeline-item.is-complete .security-timeline-icon .step-num {
+    display: none;
+}
+
+.security-timeline-item.is-complete .security-timeline-icon .step-check {
+    display: inline;
+}
+
+.security-timeline-item.is-complete:not(:last-child)::after {
+    background: var(--success-border);
 }
 
 .security-timeline-body {
@@ -4954,9 +5018,21 @@ textarea.form-control {
 }
 
 [data-theme="dark"] .security-timeline-icon {
-    background: rgba(37, 99, 235, 0.18);
-    border-color: rgba(96, 165, 250, 0.40);
-    color: var(--brand-primary);
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+    color: var(--text-muted);
+}
+
+[data-theme="dark"] .security-timeline-item.is-active .security-timeline-icon {
+    background: var(--brand-gradient);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .security-timeline-item.is-complete .security-timeline-icon {
+    background: var(--success-bg);
+    border-color: var(--success-border);
+    color: var(--success);
 }
 
 [data-theme="dark"] .classification-tier {

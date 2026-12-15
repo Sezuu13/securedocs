@@ -426,6 +426,76 @@
             classSelect.addEventListener('change', syncClassificationGuide);
             syncClassificationGuide();
         }
+
+        // Progressive Submission Checklist (1: Details, 2: Classification & Ownership, 3: File)
+        const checklist = document.querySelector('[data-submission-checklist]');
+        if (checklist) {
+            const titleEl = document.getElementById('title');
+            const descEl = document.getElementById('description');
+            const catEl = document.getElementById('category');
+            const deptEl = uploadForm.querySelector('[name="department_id"]');
+            const fileEl = document.getElementById('document_file');
+            const progressPill = checklist.querySelector('[data-checklist-progress]');
+            const stepEls = {
+                details: checklist.querySelector('[data-checklist-step="details"]'),
+                classification: checklist.querySelector('[data-checklist-step="classification"]'),
+                file: checklist.querySelector('[data-checklist-step="file"]'),
+            };
+
+            function syncSubmissionChecklist() {
+                const titleVal = titleEl ? titleEl.value.trim() : '';
+                const descVal = descEl ? descEl.value.trim() : '';
+                const detailsOk = titleVal.length >= 3 && titleVal.length <= 180 && descVal.length > 0;
+
+                const catOk = !catEl || catEl.value.trim().length > 0;
+                const classOk = !classSelect || classSelect.value.trim().length > 0;
+                const deptOk = !deptEl || deptEl.value.trim().length > 0;
+                const classificationOk = catOk && classOk && deptOk;
+
+                const fileOk = Boolean(
+                    fileEl
+                    && fileEl.files
+                    && fileEl.files.length > 0
+                    && !fileEl.classList.contains('is-invalid')
+                );
+
+                const status = {
+                    details: detailsOk,
+                    classification: classificationOk,
+                    file: fileOk,
+                };
+
+                let completed = 0;
+                let activeAssigned = false;
+
+                ['details', 'classification', 'file'].forEach((key) => {
+                    const el = stepEls[key];
+                    if (!el) return;
+                    const done = status[key];
+                    if (done) completed += 1;
+
+                    el.classList.toggle('is-complete', done);
+                    const isActive = !done && !activeAssigned;
+                    el.classList.toggle('is-active', isActive);
+                    if (isActive) activeAssigned = true;
+                });
+
+                if (progressPill) {
+                    progressPill.textContent = completed === 3 ? '3 / 3 Ready' : `${completed} / 3`;
+                    progressPill.classList.toggle('is-ready', completed === 3);
+                }
+            }
+
+            uploadForm.addEventListener('input', syncSubmissionChecklist);
+            uploadForm.addEventListener('change', syncSubmissionChecklist);
+            const removeFileBtn = uploadForm.querySelector('[data-file-remove]');
+            if (removeFileBtn) {
+                removeFileBtn.addEventListener('click', () => {
+                    queueMicrotask(syncSubmissionChecklist);
+                });
+            }
+            syncSubmissionChecklist();
+        }
     }
 
     /**
