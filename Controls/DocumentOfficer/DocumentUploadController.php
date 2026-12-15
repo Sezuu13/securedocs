@@ -273,16 +273,13 @@ include APP_ROOT . '/includes/header.php';
                                 name="classification"
                                 class="form-control<?= isset($fieldErrors['classification']) ? ' is-invalid' : '' ?>"
                                 aria-invalid="<?= isset($fieldErrors['classification']) ? 'true' : 'false' ?>"
-                                aria-describedby="<?= $currentUser['role'] === 'Employee' ? 'classification-hint ' : '' ?><?= isset($fieldErrors['classification']) ? 'classification-error' : '' ?>"
+                                aria-describedby="<?= isset($fieldErrors['classification']) ? 'classification-error' : '' ?>"
                                 required>
                             <option value="" <?= $form['classification'] === '' ? 'selected' : '' ?>>Select classification...</option>
                             <?php foreach ($allowedClasses as $cls): ?>
                                 <option value="<?= e($cls) ?>" <?= $form['classification'] === $cls ? 'selected' : '' ?>><?= e($cls) ?></option>
                             <?php endforeach; ?>
                         </select>
-                        <?php if ($currentUser['role'] === 'Employee'): ?>
-                            <p id="classification-hint" class="form-hint">Employees may upload Public or Internal documents only.</p>
-                        <?php endif; ?>
                         <div id="classification-error" class="form-error" data-field-error="classification" role="alert"><?= e($fieldErrors['classification'] ?? '') ?></div>
                     </div>
 

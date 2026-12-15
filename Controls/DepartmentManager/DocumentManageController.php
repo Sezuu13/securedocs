@@ -245,7 +245,9 @@ if (!$canEdit && !$canArchive && !$canDelete && !($currentUser['role'] === 'Syst
 
 $departments = fetch_departments($pdo);
 $usersList = fetch_assignable_users($pdo, false);
-$allowedClasses = allowed_upload_classifications($currentUser);
+$allowedClasses = $currentUser['role'] === 'Employee'
+    ? ['Public', 'Internal']
+    : allowed_upload_classifications($currentUser);
 $canReassignDept = in_array($currentUser['role'], ['System Administrator', 'Document Officer'], true);
 
 $pageTitle = 'Manage ' . $doc['document_code'];
