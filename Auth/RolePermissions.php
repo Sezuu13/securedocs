@@ -73,7 +73,10 @@ function can_view_document(PDO $pdo, array $doc, array $user): bool
             || ($role === 'Document Officer' && ($userDept === $docDept || (int) $doc['owner_user_id'] === $userId || (int) $doc['uploaded_by'] === $userId))
             || has_explicit_doc_permission($pdo, $docId, $userId, false)
         ),
-        'Restricted' => has_explicit_doc_permission($pdo, $docId, $userId, false),
+        'Restricted' => (
+            ($role === 'Department Manager' && $userDept === $docDept)
+            || has_explicit_doc_permission($pdo, $docId, $userId, false)
+        ),
         default => false,
     };
 }
@@ -115,7 +118,10 @@ function can_download_document(PDO $pdo, array $doc, array $user): bool
             || ($role === 'Document Officer' && ($userDept === $docDept || (int) $doc['owner_user_id'] === $userId || (int) $doc['uploaded_by'] === $userId))
             || has_explicit_doc_permission($pdo, $docId, $userId, true)
         ),
-        'Restricted' => has_explicit_doc_permission($pdo, $docId, $userId, true),
+        'Restricted' => (
+            ($role === 'Department Manager' && $userDept === $docDept)
+            || has_explicit_doc_permission($pdo, $docId, $userId, true)
+        ),
         default => false,
     };
 }
@@ -128,9 +134,8 @@ function can_download_document(PDO $pdo, array $doc, array $user): bool
 function allowed_upload_classifications(array $user): array
 {
     return match ($user['role']) {
-        'Document Officer' => CLASSIFICATIONS,
-        'Employee'         => ['Public', 'Internal'],
-        default            => [],
+        'Document Officer', 'Employee' => CLASSIFICATIONS,
+        default                        => [],
     };
 }
 

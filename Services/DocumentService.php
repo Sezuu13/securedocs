@@ -345,7 +345,7 @@ function create_document_record(PDO $pdo, array $form, array $uploadResult, arra
             ':uploaded_by' => (int) $currentUser['user_id'],
         ]);
 
-        if ($form['classification'] === 'Restricted') {
+        if (in_array($form['classification'], ['Confidential', 'Restricted'], true)) {
             $permStmt = $pdo->prepare(
                 'INSERT IGNORE INTO document_permissions (
                     document_id, user_id, can_view, can_download, granted_by, notes
@@ -355,14 +355,14 @@ function create_document_record(PDO $pdo, array $form, array $uploadResult, arra
                 ':doc_id'     => $newDocId,
                 ':uid'        => (int) $currentUser['user_id'],
                 ':granted_by' => (int) $currentUser['user_id'],
-                ':notes'      => 'Auto-assigned creator clearance on Restricted upload.',
+                ':notes'      => sprintf('Auto-assigned creator clearance on %s upload.', $form['classification']),
             ]);
             if ($form['owner_user_id'] !== (int) $currentUser['user_id']) {
                 $permStmt->execute([
                     ':doc_id'     => $newDocId,
                     ':uid'        => $form['owner_user_id'],
                     ':granted_by' => (int) $currentUser['user_id'],
-                    ':notes'      => 'Auto-assigned document owner clearance on Restricted upload.',
+                    ':notes'      => sprintf('Auto-assigned document owner clearance on %s upload.', $form['classification']),
                 ]);
             }
         }
