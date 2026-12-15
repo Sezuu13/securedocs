@@ -398,55 +398,42 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
 
 <!-- Profile Step-Up Security Verification Banner -->
 <?php if (!$isProfileVerified): ?>
-    <section class="card" style="border-left:4px solid var(--warning, #d97706);">
-        <div class="card-header">
-            <div>
+    <section class="card profile-verify-card">
+        <div class="profile-verify-inner">
+            <div class="profile-verify-copy">
                 <h2 class="card-title"><?= svg_icon('lock', 'icon-xs') ?> Profile Security Verification Required</h2>
                 <p class="card-subtitle">
                     <?php if ($mfaActive): ?>
-                        MFA is enabled on your account. Enter your 4-digit MFA setup code to unlock profile changes (photo, password, MFA settings, and sessions).
+                        MFA is enabled on your account. Enter your 4-digit MFA setup code to unlock profile changes.
                     <?php else: ?>
                         Verify your identity with a one-time Email OTP before modifying your profile (photo, password, or active sessions).
                     <?php endif; ?>
                 </p>
             </div>
-        </div>
 
-        <?php if (!empty($profileVerifyErrors)): ?>
-            <div class="alert alert-error mb-3" role="alert">
-                <span><?= e(implode(' ', $profileVerifyErrors)) ?></span>
-            </div>
-        <?php endif; ?>
-
-        <?php if ($mfaActive): ?>
-            <form method="post" action="<?= e(app_url('profile.php')) ?>" autocomplete="off">
-                <?= csrf_field() ?>
-                <input type="hidden" name="action" value="verify_profile_gate">
-                <div class="btn-row" style="gap:10px; flex-wrap:wrap; align-items:center;">
-                    <input type="password"
-                           name="mfa_code"
-                           class="form-control"
-                           inputmode="numeric"
-                           pattern="[0-9]{4}"
-                           maxlength="4"
-                           required
-                           placeholder="4-digit MFA code"
-                           style="width:170px;">
-                    <button type="submit" class="btn btn-primary btn-sm">
-                        <?= svg_icon('key', 'icon-xs') ?> Verify MFA Code
-                    </button>
-                </div>
-            </form>
-        <?php else: ?>
-            <?php if (is_array($profileOtpSent)): ?>
-                <p class="text-xs text-muted mb-2">
-                    Enter the 6-digit OTP sent to <strong><?= e($profileOtpSent['masked_email'] ?? '') ?></strong>.
-                </p>
-                <div class="btn-row" style="gap:10px; flex-wrap:wrap; align-items:center;">
-                    <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form" autocomplete="off">
+            <div class="profile-verify-actions">
+                <?php if ($mfaActive): ?>
+                    <form method="post" action="<?= e(app_url('profile.php')) ?>" class="export-form-inline" autocomplete="off">
                         <?= csrf_field() ?>
                         <input type="hidden" name="action" value="verify_profile_gate">
-                        <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                        <input type="password"
+                               name="mfa_code"
+                               class="form-control"
+                               inputmode="numeric"
+                               pattern="[0-9]{4}"
+                               maxlength="4"
+                               required
+                               placeholder="4-digit MFA code"
+                               style="width:155px;height:34px;padding:6px 10px;">
+                        <button type="submit" class="btn btn-primary btn-sm">
+                            <?= svg_icon('key', 'icon-xs') ?> Verify MFA Code
+                        </button>
+                    </form>
+                <?php else: ?>
+                    <?php if (is_array($profileOtpSent)): ?>
+                        <form method="post" action="<?= e(app_url('profile.php')) ?>" class="export-form-inline" autocomplete="off">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="verify_profile_gate">
                             <input type="text"
                                    name="otp_code"
                                    class="form-control"
@@ -454,32 +441,39 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                                    pattern="[0-9]{6}"
                                    maxlength="6"
                                    required
-                                   placeholder="6-digit Email OTP"
-                                   style="width:170px;">
+                                   placeholder="6-digit OTP (<?= e($profileOtpSent['masked_email'] ?? '') ?>)"
+                                   style="width:210px;height:34px;padding:6px 10px;">
                             <button type="submit" class="btn btn-primary btn-sm">Verify Email OTP</button>
-                        </div>
-                    </form>
-                    <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
-                        <?= csrf_field() ?>
-                        <input type="hidden" name="action" value="send_profile_otp">
-                        <button type="submit" class="btn btn-secondary btn-sm">Resend OTP</button>
-                    </form>
-                </div>
-            <?php else: ?>
-                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="send_profile_otp">
-                    <button type="submit" class="btn btn-primary btn-sm">
-                        <?= svg_icon('key', 'icon-xs') ?> Send Email OTP to Edit Profile
-                    </button>
-                </form>
-            <?php endif; ?>
+                        </form>
+                        <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="send_profile_otp">
+                            <button type="submit" class="btn btn-secondary btn-sm">Resend OTP</button>
+                        </form>
+                    <?php else: ?>
+                        <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="send_profile_otp">
+                            <button type="submit" class="btn btn-primary btn-sm">
+                                <?= svg_icon('key', 'icon-xs') ?> Send Email OTP to Edit Profile
+                            </button>
+                        </form>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <?php if (!empty($profileVerifyErrors)): ?>
+            <div class="alert alert-error mt-3 mb-0" role="alert">
+                <span><?= e(implode(' ', $profileVerifyErrors)) ?></span>
+            </div>
         <?php endif; ?>
     </section>
 <?php else: ?>
-    <div class="callout mb-4" role="status" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-        <span>
-            <strong><?= svg_icon('check', 'icon-xs') ?> Identity Verified</strong> — Profile modifications are unlocked for ~<?= e($remainingMins) ?> min.
+    <div class="callout profile-unlocked-bar" role="status">
+        <span class="profile-unlocked-label">
+            <?= svg_icon('check', 'icon-xs') ?>
+            <strong>Identity Verified</strong> — Profile modifications are unlocked for ~<?= e($remainingMins) ?> min.
         </span>
         <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
             <?= csrf_field() ?>
@@ -539,7 +533,7 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
             </div>
         <?php endif; ?>
 
-        <dl class="meta-list">
+        <dl class="meta-list profile-meta-grid">
             <div class="meta-item">
                 <dt>Full Name</dt>
                 <dd><?= e($currentUser['full_name']) ?></dd>
@@ -565,8 +559,23 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                 <dd><?= render_badge('dept', (string) $currentUser['department_code'], (string) $currentUser['department_name']) ?></dd>
             </div>
             <div class="meta-item">
-                <dt>MFA Status</dt>
+                <dt>Password Age</dt>
                 <dd>
+                    <?= format_timestamp_html($currentUser['password_changed_at']) ?>
+                    <?php if ($pwDays !== null && $pwDays > 90): ?>
+                        <span class="badge badge-confidential ml-1"><?= e($pwDays) ?>d old — Rotation Recommended</span>
+                    <?php elseif ($pwDays !== null): ?>
+                        <span class="text-xs text-muted">(<?= e($pwDays) ?> days old)</span>
+                    <?php endif; ?>
+                </dd>
+            </div>
+            <div class="meta-item">
+                <dt>Last Successful Login</dt>
+                <dd><?= format_timestamp_html($currentUser['last_login_at']) ?> &middot; <span class="ts-mono"><?= e(mask_ip_address($currentUser['last_login_ip'] ?? null, (string) $currentUser['role'], true)) ?></span></dd>
+            </div>
+            <div class="meta-item meta-item--full">
+                <dt>MFA Status</dt>
+                <dd class="mfa-status-box">
                     <?php if (!empty($mfaErrors)): ?>
                         <div class="alert alert-error mb-2" role="alert">
                             <span><?= e(implode(' ', $mfaErrors)) ?></span>
@@ -699,21 +708,6 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
                     <?php endif; ?>
                 </dd>
             </div>
-            <div class="meta-item">
-                <dt>Password Age</dt>
-                <dd>
-                    <?= format_timestamp_html($currentUser['password_changed_at']) ?>
-                    <?php if ($pwDays !== null && $pwDays > 90): ?>
-                        <span class="badge badge-confidential ml-1"><?= e($pwDays) ?>d old — Rotation Recommended</span>
-                    <?php elseif ($pwDays !== null): ?>
-                        <span class="text-xs text-muted">(<?= e($pwDays) ?> days old)</span>
-                    <?php endif; ?>
-                </dd>
-            </div>
-            <div class="meta-item">
-                <dt>Last Successful Login</dt>
-                <dd><?= format_timestamp_html($currentUser['last_login_at']) ?> &middot; <span class="ts-mono"><?= e(mask_ip_address($currentUser['last_login_ip'] ?? null, (string) $currentUser['role'], true)) ?></span></dd>
-            </div>
         </dl>
 
         <!-- Active Sessions -->
@@ -792,7 +786,7 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
 
                 <div class="form-group">
                     <label class="form-label" for="current_password">Current Password <span class="required-mark">*</span></label>
-                    <div class="btn-row" style="flex-wrap:nowrap;">
+                    <div class="pw-input-group">
                         <input type="password" id="current_password" name="current_password" class="form-control" required>
                         <button type="button" class="btn btn-secondary btn-sm" data-toggle-pw="current_password" aria-pressed="false">Show</button>
                     </div>
@@ -800,7 +794,7 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
 
                 <div class="form-group">
                     <label class="form-label" for="new_password">New Password <span class="required-mark">*</span></label>
-                    <div class="btn-row" style="flex-wrap:nowrap;">
+                    <div class="pw-input-group">
                         <input type="password"
                                id="new_password"
                                name="new_password"
@@ -823,7 +817,7 @@ $remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil -
 
                 <div class="form-group">
                     <label class="form-label" for="confirm_password">Confirm New Password <span class="required-mark">*</span></label>
-                    <div class="btn-row" style="flex-wrap:nowrap;">
+                    <div class="pw-input-group">
                         <input type="password" id="confirm_password" name="confirm_password" class="form-control" data-pw-confirm required>
                         <button type="button" class="btn btn-secondary btn-sm" data-toggle-pw="confirm_password" aria-pressed="false">Show</button>
                     </div>

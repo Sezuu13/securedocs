@@ -135,26 +135,24 @@ include APP_ROOT . '/includes/header.php';
             <h2 class="card-title">Report Parameters &amp; Export</h2>
             <p class="card-subtitle">Filter the reporting window, print cleanly to PDF, or export in CSV, XLSX, or PDF format.</p>
         </div>
-        <div class="btn-row">
+        <div class="btn-row" style="flex-wrap:nowrap;">
             <button type="button" class="btn btn-secondary btn-sm" data-print-page>
                 <?= svg_icon('print', 'icon-xs') ?> Print / Save PDF
             </button>
-            <form method="post" action="<?= e(app_url('admin/reports.php')) ?>" class="inline-form">
+            <form method="post" action="<?= e(app_url('admin/reports.php')) ?>" class="export-form-inline">
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="export_report">
                 <input type="hidden" name="date_from" value="<?= e($dateFrom) ?>">
                 <input type="hidden" name="date_to" value="<?= e($dateTo) ?>">
                 <input type="hidden" name="severity" value="<?= e($severity) ?>">
-                <div class="btn-row" style="gap:6px;flex-wrap:nowrap;">
-                    <select name="export_format" class="form-control" aria-label="Export format" style="width:auto;min-width:110px;height:32px;padding:4px 8px;font-size:12px;">
-                        <option value="csv">CSV (.csv)</option>
-                        <option value="xlsx">Excel (.xlsx)</option>
-                        <option value="pdf">PDF (.pdf)</option>
-                    </select>
-                    <button type="submit" class="btn btn-primary btn-sm">
-                        <?= svg_icon('download', 'icon-xs') ?> Export
-                    </button>
-                </div>
+                <select name="export_format" class="form-control export-format-select" aria-label="Export format">
+                    <option value="csv">CSV (.csv)</option>
+                    <option value="xlsx">Excel (.xlsx)</option>
+                    <option value="pdf">PDF (.pdf)</option>
+                </select>
+                <button type="submit" class="btn btn-primary btn-sm">
+                    <?= svg_icon('download', 'icon-xs') ?> Export
+                </button>
             </form>
         </div>
     </div>

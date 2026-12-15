@@ -281,19 +281,17 @@ include APP_ROOT . '/includes/header.php';
         </div>
         <div class="btn-row">
             <?php if ($canExport): ?>
-                <form method="post" action="<?= e(app_url('documents/system_logs.php?' . http_build_query($baseQuery))) ?>" class="inline-form">
+                <form method="post" action="<?= e(app_url('documents/system_logs.php?' . http_build_query($baseQuery))) ?>" class="export-form-inline">
                     <?= csrf_field() ?>
                     <input type="hidden" name="action" value="export_system_logs">
-                    <div class="btn-row" style="gap:6px;flex-wrap:nowrap;">
-                        <select name="export_format" class="form-control" aria-label="Export format" style="width:auto;min-width:110px;height:32px;padding:4px 8px;font-size:12px;">
-                            <option value="csv">CSV (.csv)</option>
-                            <option value="xlsx">Excel (.xlsx)</option>
-                            <option value="pdf">PDF (.pdf)</option>
-                        </select>
-                        <button type="submit" class="btn btn-secondary btn-sm">
-                            <?= svg_icon('download', 'icon-xs') ?> Export
-                        </button>
-                    </div>
+                    <select name="export_format" class="form-control export-format-select" aria-label="Export format">
+                        <option value="csv">CSV (.csv)</option>
+                        <option value="xlsx">Excel (.xlsx)</option>
+                        <option value="pdf">PDF (.pdf)</option>
+                    </select>
+                    <button type="submit" class="btn btn-secondary btn-sm">
+                        <?= svg_icon('download', 'icon-xs') ?> Export
+                    </button>
                 </form>
             <?php endif; ?>
         </div>

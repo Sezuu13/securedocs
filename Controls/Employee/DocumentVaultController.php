@@ -394,8 +394,8 @@ include APP_ROOT . '/includes/header.php';
                                 <?= svg_icon('check', 'icon-xs') ?> Verify Integrity
                             </button>
                         <?php endif; ?>
-                        <div class="btn-row" style="gap:6px;flex-wrap:nowrap;">
-                            <select name="export_format" class="form-control" aria-label="Export format" style="width:auto;min-width:110px;height:32px;padding:4px 8px;font-size:12px;">
+                        <div class="export-form-inline">
+                            <select name="export_format" class="form-control export-format-select" aria-label="Export format">
                                 <option value="csv">CSV (.csv)</option>
                                 <option value="xlsx">Excel (.xlsx)</option>
                                 <option value="pdf">PDF (.pdf)</option>

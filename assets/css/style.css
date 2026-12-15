@@ -1858,6 +1858,24 @@ textarea.form-control {
     display: inline;
 }
 
+.export-form-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+    margin: 0;
+}
+
+.export-format-select {
+    width: auto;
+    min-width: 118px;
+    height: 32px;
+    padding: 4px 10px;
+    font-size: 12.5px;
+    line-height: 1.2;
+    flex-shrink: 0;
+}
+
 .toast-container {
     position: fixed;
     right: 20px;
