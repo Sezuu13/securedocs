@@ -531,3 +531,24 @@ BEGIN
         SET MESSAGE_TEXT = 'Security Violation: audit_acknowledgements records are append-only and cannot be deleted.';
 END$$
 DELIMITER ;
+
+-- =============================================================================
+-- 14. EMAIL OTP CHALLENGES (One-Time Passwords for Login Verification)
+-- =============================================================================
+CREATE TABLE `user_otps` (
+    `otp_id`        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id`       INT UNSIGNED NOT NULL,
+    `otp_hash`      CHAR(64) NOT NULL,
+    `purpose`       ENUM('LOGIN', 'VERIFY_EMAIL') NOT NULL DEFAULT 'LOGIN',
+    `sent_to_email` VARCHAR(160) NOT NULL,
+    `attempts`      TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    `expires_at`    DATETIME NOT NULL,
+    `used_at`       DATETIME NULL DEFAULT NULL,
+    `ip_address`    VARCHAR(45) NOT NULL DEFAULT '',
+    `created_at`    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`otp_id`),
+    KEY `idx_user_otps_lookup` (`user_id`, `purpose`, `used_at`, `expires_at`),
+    CONSTRAINT `fk_user_otps_user`
+        FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

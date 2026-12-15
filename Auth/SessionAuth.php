@@ -318,6 +318,31 @@ function attempt_user_login(PDO $pdo, string $enteredUsername, string $password)
     }
 
     if (password_verify($password, (string) $user['password_hash'])) {
+        if (defined('OTP_EMAIL_ENABLED') && OTP_EMAIL_ENABLED === true) {
+            $otpSend = otp_send_login_code($pdo, $user);
+            if (!$otpSend['ok']) {
+                return [
+                    'ok'    => false,
+                    'error' => $otpSend['error'] ?? 'Could not send OTP verification email.',
+                ];
+            }
+
+            session_regenerate_id(true);
+            $_SESSION['pending_otp'] = [
+                'user_id'      => (int) $user['user_id'],
+                'username'     => (string) $user['username'],
+                'masked_email' => (string) ($otpSend['masked_email'] ?? ''),
+                'expires_at'   => time() + (OTP_EXPIRY_MINUTES * 60),
+                'created_at'   => time(),
+            ];
+
+            return [
+                'ok'           => false,
+                'otp_required' => true,
+                'masked_email' => (string) ($otpSend['masked_email'] ?? ''),
+            ];
+        }
+
         complete_user_login($pdo, $user);
         return [
             'ok'                   => true,
@@ -394,4 +419,79 @@ function attempt_user_login(PDO $pdo, string $enteredUsername, string $password)
             $remaining
         ),
     ];
+}
+
+/**
+ * Verifies the pending Email OTP challenge and completes login.
+ *
+ * @return array{ok: bool, error?: string, expired?: bool, must_change_password?: bool}
+ */
+function complete_otp_login(PDO $pdo, string $submittedCode): array
+{
+    $pending = $_SESSION['pending_otp'] ?? null;
+    if (!is_array($pending) || empty($pending['user_id'])) {
+        return ['ok' => false, 'expired' => true, 'error' => 'Your login session expired. Please sign in again.'];
+    }
+
+    $userId = (int) $pending['user_id'];
+    $verify = otp_verify_login_code($pdo, $userId, $submittedCode);
+    if (!$verify['ok']) {
+        return $verify;
+    }
+
+    $stmt = $pdo->prepare(
+        'SELECT user_id, username, email, full_name, role, department_id, account_status, must_change_password
+         FROM users
+         WHERE user_id = :id
+         LIMIT 1'
+    );
+    $stmt->execute([':id' => $userId]);
+    $user = $stmt->fetch();
+
+    if (!$user || $user['account_status'] !== 'Active') {
+        unset($_SESSION['pending_otp']);
+        return ['ok' => false, 'expired' => true, 'error' => 'Account is no longer active. Please contact your System Administrator.'];
+    }
+
+    unset($_SESSION['pending_otp']);
+    complete_user_login($pdo, $user);
+
+    return [
+        'ok'                   => true,
+        'must_change_password' => (int) $user['must_change_password'] === 1,
+    ];
+}
+
+/**
+ * Resends a fresh Email OTP for the current pending login challenge.
+ *
+ * @return array{ok: bool, masked_email?: string, error?: string}
+ */
+function resend_pending_otp(PDO $pdo): array
+{
+    $pending = $_SESSION['pending_otp'] ?? null;
+    if (!is_array($pending) || empty($pending['user_id'])) {
+        return ['ok' => false, 'error' => 'Your login session expired. Please sign in again.'];
+    }
+
+    $stmt = $pdo->prepare(
+        'SELECT user_id, username, email, full_name, account_status
+         FROM users
+         WHERE user_id = :id
+         LIMIT 1'
+    );
+    $stmt->execute([':id' => (int) $pending['user_id']]);
+    $user = $stmt->fetch();
+
+    if (!$user || $user['account_status'] !== 'Active') {
+        unset($_SESSION['pending_otp']);
+        return ['ok' => false, 'error' => 'Account is no longer active.'];
+    }
+
+    $res = otp_send_login_code($pdo, $user);
+    if ($res['ok']) {
+        $_SESSION['pending_otp']['masked_email'] = (string) ($res['masked_email'] ?? '');
+        $_SESSION['pending_otp']['expires_at'] = time() + (OTP_EXPIRY_MINUTES * 60);
+    }
+    return $res;
 }

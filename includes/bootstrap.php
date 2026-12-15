@@ -16,6 +16,7 @@ $rootDir = dirname(__DIR__);
 // 1. Table Settings & Configuration
 require_once $rootDir . '/table_settings/app_config.php';
 require_once $rootDir . '/table_settings/database.php';
+require_once $rootDir . '/table_settings/mail_config.php';
 require_once $rootDir . '/table_settings/table_config.php';
 
 // 2. Core Helper & Audit Services
@@ -23,6 +24,8 @@ require_once $rootDir . '/Services/UiHelperService.php';
 require_once $rootDir . '/Services/AuditLoggerService.php';
 require_once $rootDir . '/Services/PrivacyMaskingService.php';
 require_once $rootDir . '/Services/RateLimiterService.php';
+require_once $rootDir . '/Services/MailerService.php';
+require_once $rootDir . '/Services/OtpService.php';
 
 // 3. HTTP & Request Middleware
 require_once $rootDir . '/Middleware/SecurityHeadersMiddleware.php';

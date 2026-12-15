@@ -18,6 +18,9 @@ if (is_logged_in() && current_user() !== null) {
 
 $error = '';
 $enteredUsername = '';
+$showOtpModal = false;
+$otpError = '';
+$otpNotice = '';
 
 $reason = isset($_GET['reason']) ? (string) $_GET['reason'] : '';
 $notice = match ($reason) {
@@ -32,20 +35,81 @@ $notice = match ($reason) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require_valid();
 
-    $enteredUsername = trim((string) ($_POST['username'] ?? ''));
-    $password = (string) ($_POST['password'] ?? '');
+    $action = (string) ($_POST['action'] ?? 'login');
 
-    $authResult = attempt_user_login(get_db(), $enteredUsername, $password);
-    if ($authResult['ok']) {
-        if (!empty($authResult['must_change_password'])) {
-            flash_set('warning', 'Security Policy: Please update your password before continuing.');
-            redirect_to('profile.php');
+    if ($action === 'cancel_otp') {
+        unset($_SESSION['pending_otp']);
+        redirect_to('login.php');
+    } elseif ($action === 'resend_otp') {
+        $resendResult = resend_pending_otp(get_db());
+        if ($resendResult['ok']) {
+            $showOtpModal = true;
+            $otpNotice = sprintf(
+                'A new OTP has been sent to %s. It expires in %d minutes.',
+                (string) ($resendResult['masked_email'] ?? 'your email'),
+                OTP_EXPIRY_MINUTES
+            );
+        } else {
+            if (!empty($_SESSION['pending_otp'])) {
+                $showOtpModal = true;
+                $otpError = $resendResult['error'] ?? 'Unable to resend OTP.';
+            } else {
+                $error = $resendResult['error'] ?? 'Your login session expired. Please sign in again.';
+            }
         }
-        redirect_to('index.php');
-    }
+    } elseif ($action === 'verify_otp') {
+        $otpCode = (string) ($_POST['otp_code'] ?? '');
+        $otpResult = complete_otp_login(get_db(), $otpCode);
+        if ($otpResult['ok']) {
+            if (!empty($otpResult['must_change_password'])) {
+                flash_set('warning', 'Security Policy: Please update your password before continuing.');
+                redirect_to('profile.php');
+            }
+            redirect_to('index.php');
+        }
 
-    $error = $authResult['error'] ?? 'Authentication failed.';
+        if (!empty($_SESSION['pending_otp'])) {
+            $showOtpModal = true;
+            $otpError = $otpResult['error'] ?? 'OTP verification failed.';
+        } else {
+            $error = $otpResult['error'] ?? 'Your login session expired. Please sign in again.';
+        }
+    } else {
+        $enteredUsername = trim((string) ($_POST['username'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+
+        $authResult = attempt_user_login(get_db(), $enteredUsername, $password);
+        if ($authResult['ok']) {
+            if (!empty($authResult['must_change_password'])) {
+                flash_set('warning', 'Security Policy: Please update your password before continuing.');
+                redirect_to('profile.php');
+            }
+            redirect_to('index.php');
+        }
+
+        if (!empty($authResult['otp_required'])) {
+            $showOtpModal = true;
+            $otpNotice = sprintf(
+                'An OTP has been sent to %s. Enter the 6-digit code below to complete sign-in.',
+                (string) ($authResult['masked_email'] ?? 'your registered email')
+            );
+        } else {
+            $error = $authResult['error'] ?? 'Authentication failed.';
+        }
+    }
+} elseif (!empty($_SESSION['pending_otp']) && is_array($_SESSION['pending_otp'])) {
+    if ((int) ($_SESSION['pending_otp']['expires_at'] ?? 0) > time()) {
+        $showOtpModal = true;
+        $otpNotice = sprintf(
+            'An OTP was sent to %s. Enter the 6-digit code below to complete sign-in.',
+            (string) ($_SESSION['pending_otp']['masked_email'] ?? 'your registered email')
+        );
+    } else {
+        unset($_SESSION['pending_otp']);
+    }
 }
+
+$pendingOtpEmail = (string) ($_SESSION['pending_otp']['masked_email'] ?? '');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -125,6 +189,74 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </form>
     </section>
 </main>
+
+<?php if ($showOtpModal): ?>
+<div class="modal-backdrop" id="otpModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="otpModalTitle">
+    <div class="modal-card">
+        <div class="modal-header">
+            <span class="badge badge-info">2-Step Verification</span>
+            <h3 id="otpModalTitle" style="margin:0;">OTP Sent to Your Email</h3>
+        </div>
+
+        <?php if ($otpNotice !== ''): ?>
+            <div class="alert alert-info mb-2" role="status">
+                <span><?= e($otpNotice) ?></span>
+            </div>
+        <?php else: ?>
+            <p class="text-muted text-sm mb-2">
+                An OTP has been sent to <strong><?= e($pendingOtpEmail) ?></strong>. Please check your inbox and enter the 6-digit code below.
+            </p>
+        <?php endif; ?>
+
+        <?php if ($otpError !== ''): ?>
+            <div class="alert alert-error mb-2" role="alert">
+                <span><?= e($otpError) ?></span>
+            </div>
+        <?php endif; ?>
+
+        <form method="post" action="<?= e(app_url('login.php')) ?>" autocomplete="off" novalidate>
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="verify_otp">
+
+            <div class="form-group">
+                <label class="form-label" for="otp_code">6-Digit OTP Code</label>
+                <input type="text"
+                       id="otp_code"
+                       name="otp_code"
+                       class="form-control"
+                       inputmode="numeric"
+                       pattern="[0-9]{6}"
+                       maxlength="6"
+                       autocomplete="one-time-code"
+                       required
+                       autofocus
+                       placeholder="Enter 6-digit code"
+                       style="letter-spacing: 0.3em; font-weight: 600; text-align: center; font-size: 1.15rem;">
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full mb-2">
+                <?= svg_icon('shield', 'icon-xs') ?>
+                <span>Verify OTP &amp; Sign In</span>
+            </button>
+        </form>
+
+        <div class="btn-row" style="display:flex; gap:8px; justify-content:space-between; margin-top:8px;">
+            <form method="post" action="<?= e(app_url('login.php')) ?>" class="inline-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="resend_otp">
+                <button type="submit" class="btn btn-secondary btn-sm">Resend OTP</button>
+            </form>
+
+            <form method="post" action="<?= e(app_url('login.php')) ?>" class="inline-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="cancel_otp">
+                <button type="submit" class="btn btn-secondary btn-sm">Cancel</button>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <script src="<?= e(app_url('assets/js/validation.js')) ?>" defer></script>
 </body>
 </html>

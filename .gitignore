@@ -9,3 +9,4 @@ desktop.ini
 *.log
 .env
 .env.*
+table_settings/mail_config.local.php
