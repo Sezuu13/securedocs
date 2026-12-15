@@ -223,8 +223,10 @@ include APP_ROOT . '/includes/header.php';
                                 <span class="cell-sub"><?= e($perm['department_code']) ?></span>
                             </td>
                             <td>
-                                <?= (int) $perm['can_view'] === 1 ? '<span class="badge badge-internal">View</span> ' : '' ?>
-                                <?= (int) $perm['can_download'] === 1 ? '<span class="badge badge-public">Download</span>' : '' ?>
+                                <div class="badge-group">
+                                    <?= (int) $perm['can_view'] === 1 ? '<span class="badge badge-internal">View</span>' : '' ?>
+                                    <?= (int) $perm['can_download'] === 1 ? '<span class="badge badge-public">Download</span>' : '' ?>
+                                </div>
                             </td>
                             <td class="text-sm"><?= e($perm['granted_by_name']) ?></td>
                             <td class="text-xs">

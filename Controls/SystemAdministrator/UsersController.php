@@ -477,6 +477,7 @@ foreach ($deptCounts as $dc) {
     }
 }
 
+$pageStyles = ['assets/css/pages/users.css'];
 include APP_ROOT . '/includes/header.php';
 ?>
 
@@ -485,79 +486,76 @@ $activePct = $counts['total'] > 0 ? round(($counts['Active'] / $counts['total'])
 $lockedCount = (int) ($counts['Locked'] ?? 0);
 $inactiveCount = (int) ($counts['Inactive'] ?? 0);
 ?>
-<section class="grid-stats grid-stats--compact" aria-label="Account Summary Indicators">
-    <div class="stat-card stat-card--compact stat-card--brand">
-        <div class="stat-card-body">
-            <div class="stat-card-head">
-                <div class="stat-label">Total Accounts</div>
-                <div class="stat-icon stat-icon-blue"><?= svg_icon('users', 'icon-md') ?></div>
-            </div>
-            <div class="stat-value"><?= e($counts['total']) ?></div>
-            <div class="stat-note">
-                <span><?= e($inactiveCount) ?> inactive</span>
-                <span>&middot;</span>
-                <span><?= e(count($deptCounts)) ?> departments</span>
-            </div>
+<section class="users-kpi-grid" aria-label="Account Summary Indicators">
+    <div class="users-kpi-card users-kpi-card--brand">
+        <div class="users-kpi-top">
+            <span class="users-kpi-label">Total Accounts</span>
+            <span class="users-kpi-icon users-kpi-icon--brand" aria-hidden="true"><?= svg_icon('users', 'icon-md') ?></span>
+        </div>
+        <div class="users-kpi-value"><?= e($counts['total']) ?></div>
+        <div class="users-kpi-footer">
+            <span class="users-kpi-dot users-kpi-dot--brand" aria-hidden="true"></span>
+            <span class="users-kpi-meta">
+                <strong><?= e($inactiveCount) ?></strong> inactive &middot; <strong><?= e(count($deptCounts)) ?></strong> departments
+            </span>
         </div>
     </div>
 
-    <div class="stat-card stat-card--compact <?= $counts['Active'] > 0 ? 'stat-card--healthy' : 'stat-card--neutral' ?>">
-        <div class="stat-card-body">
-            <div class="stat-card-head">
-                <div class="stat-label">Active</div>
-                <div class="stat-icon <?= $counts['Active'] > 0 ? 'stat-icon-green' : 'stat-icon-neutral' ?>"><?= svg_icon('check', 'icon-md') ?></div>
-            </div>
-            <div class="stat-value"><?= e($counts['Active']) ?></div>
-            <div class="stat-note">
-                <span class="stat-status-text <?= $counts['Active'] > 0 ? 'stat-status-text--healthy' : 'stat-status-text--neutral' ?>">
+    <div class="users-kpi-card <?= $counts['Active'] > 0 ? 'users-kpi-card--healthy' : 'users-kpi-card--neutral' ?>">
+        <div class="users-kpi-top">
+            <span class="users-kpi-label">Active</span>
+            <span class="users-kpi-icon <?= $counts['Active'] > 0 ? 'users-kpi-icon--healthy' : 'users-kpi-icon--neutral' ?>" aria-hidden="true"><?= svg_icon('check', 'icon-md') ?></span>
+        </div>
+        <div class="users-kpi-value"><?= e($counts['Active']) ?></div>
+        <div class="users-kpi-footer">
+            <span class="users-kpi-dot <?= $counts['Active'] > 0 ? 'users-kpi-dot--healthy' : 'users-kpi-dot--neutral' ?>" aria-hidden="true"></span>
+            <span class="users-kpi-meta">
+                <strong class="<?= $counts['Active'] > 0 ? 'users-kpi-status--healthy' : 'users-kpi-status--neutral' ?>">
                     <?= $counts['Active'] > 0 ? 'Healthy' : 'No Data' ?>
-                </span>
-                <span>&middot;</span>
-                <span><?= e($activePct) ?>% of total accounts</span>
-            </div>
+                </strong>
+                &middot; <?= e($activePct) ?>% of total
+            </span>
         </div>
     </div>
 
-    <div class="stat-card stat-card--compact <?= $lockedCount > 0 ? 'stat-card--critical' : 'stat-card--neutral' ?>">
-        <div class="stat-card-body">
-            <div class="stat-card-head">
-                <div class="stat-label">Locked Out</div>
-                <div class="stat-icon <?= $lockedCount > 0 ? 'stat-icon-red' : 'stat-icon-neutral' ?>"><?= svg_icon('lock', 'icon-md') ?></div>
-            </div>
-            <div class="stat-value <?= $lockedCount > 0 ? 'text-danger' : '' ?>"><?= e($lockedCount) ?></div>
-            <div class="stat-note">
-                <span class="stat-status-text <?= $lockedCount > 0 ? 'stat-status-text--critical' : 'stat-status-text--neutral' ?>">
+    <div class="users-kpi-card <?= $lockedCount > 0 ? 'users-kpi-card--critical' : 'users-kpi-card--neutral' ?>">
+        <div class="users-kpi-top">
+            <span class="users-kpi-label">Locked Out</span>
+            <span class="users-kpi-icon <?= $lockedCount > 0 ? 'users-kpi-icon--critical' : 'users-kpi-icon--neutral' ?>" aria-hidden="true"><?= svg_icon('lock', 'icon-md') ?></span>
+        </div>
+        <div class="users-kpi-value <?= $lockedCount > 0 ? 'text-danger' : '' ?>"><?= e($lockedCount) ?></div>
+        <div class="users-kpi-footer">
+            <span class="users-kpi-dot <?= $lockedCount > 0 ? 'users-kpi-dot--critical' : 'users-kpi-dot--neutral' ?>" aria-hidden="true"></span>
+            <span class="users-kpi-meta">
+                <strong class="<?= $lockedCount > 0 ? 'users-kpi-status--critical' : 'users-kpi-status--neutral' ?>">
                     <?= $lockedCount > 0 ? 'Critical' : 'None Locked' ?>
-                </span>
-                <span>&middot;</span>
-                <span><?= $lockedCount > 0 ? 'Requires admin unlock' : 'No lockouts recorded' ?></span>
-            </div>
+                </strong>
+                &middot; <?= $lockedCount > 0 ? 'Requires admin unlock' : 'No lockouts recorded' ?>
+            </span>
         </div>
     </div>
 
-    <div class="stat-card stat-card--compact stat-card--brand">
-        <div class="stat-card-body">
-            <div class="stat-card-head">
-                <div class="stat-label">Accounts by Department</div>
-                <div class="stat-icon stat-icon-blue"><?= svg_icon('shield', 'icon-md') ?></div>
-            </div>
-            <?php if (empty($deptCounts)): ?>
-                <div class="stat-note">No departments configured.</div>
-            <?php else: ?>
-                <div class="dept-bars" aria-label="Department account counts">
-                    <?php foreach ($deptCounts as $dc): ?>
-                        <?php $barPct = (int) round(((int) $dc['count'] / $maxDeptCount) * 100); ?>
-                        <div class="dept-bar-row" title="<?= e($dc['name']) ?>: <?= e($dc['count']) ?>">
-                            <span class="dept-bar-label"><?= e($dc['code']) ?></span>
-                            <span class="dept-bar-track" aria-hidden="true">
-                                <span class="dept-bar-fill" data-bar-width="<?= e($barPct) ?>"></span>
-                            </span>
-                            <span class="dept-bar-count"><?= e($dc['count']) ?></span>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            <?php endif; ?>
+    <div class="users-kpi-card users-kpi-card--brand users-kpi-card--depts">
+        <div class="users-kpi-top">
+            <span class="users-kpi-label">Accounts by Department</span>
+            <span class="users-kpi-icon users-kpi-icon--brand" aria-hidden="true"><?= svg_icon('shield', 'icon-md') ?></span>
         </div>
+        <?php if (empty($deptCounts)): ?>
+            <div class="users-kpi-empty">No departments configured.</div>
+        <?php else: ?>
+            <div class="dept-bars" aria-label="Department account counts">
+                <?php foreach ($deptCounts as $dc): ?>
+                    <?php $barPct = (int) round(((int) $dc['count'] / $maxDeptCount) * 100); ?>
+                    <div class="dept-bar-row" title="<?= e($dc['name']) ?>: <?= e($dc['count']) ?> account<?= (int) $dc['count'] === 1 ? '' : 's' ?>">
+                        <span class="dept-bar-label"><?= e($dc['code']) ?></span>
+                        <span class="dept-bar-track" aria-hidden="true">
+                            <span class="dept-bar-fill<?= (int) $dc['count'] === 0 ? ' is-zero' : '' ?>" data-bar-width="<?= e($barPct) ?>"></span>
+                        </span>
+                        <span class="dept-bar-count"><?= e($dc['count']) ?></span>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
     </div>
 </section>
 

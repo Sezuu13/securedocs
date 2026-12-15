@@ -190,6 +190,7 @@ if ($statusFilter !== 'Active') {
 }
 
 $canBatchVerify = in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Department Manager'], true);
+$pageStyles = ['assets/css/pages/vault.css'];
 
 include APP_ROOT . '/includes/header.php';
 ?>

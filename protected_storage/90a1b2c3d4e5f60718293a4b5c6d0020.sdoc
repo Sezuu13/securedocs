@@ -1,8 +1,0 @@
-SECUREDOCS CONTROLLED RECORD
-Code: DOC-2026-0020
-Title: Cloud KMS Key Rotation Standard
-Classification: Internal
-Retention Policy: RET-INT-5Y
-
-Internal engineering procedure for 90-day envelope encryption key rotation,
-HSM quorum ceremonies, and revocation.

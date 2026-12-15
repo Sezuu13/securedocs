@@ -234,6 +234,7 @@ if ($action !== '') $activeChips[] = ['label' => 'Action: ' . $action, 'url' => 
 if ($severity !== '') $activeChips[] = ['label' => 'Severity: ' . $severity, 'url' => app_url('admin/audit_logs.php?' . http_build_query(array_merge($baseQuery, ['preset' => $preset, 'severity' => ''])))];
 if ($dateFrom !== '' || $dateTo !== '') $activeChips[] = ['label' => 'Dates: ' . ($dateFrom ?: '…') . ' to ' . ($dateTo ?: '…'), 'url' => app_url('admin/audit_logs.php?' . http_build_query(array_merge($baseQuery, ['preset' => $preset, 'date_from' => '', 'date_to' => ''])))];
 
+$pageStyles = ['assets/css/pages/security-audit.css'];
 include APP_ROOT . '/includes/header.php';
 ?>
 

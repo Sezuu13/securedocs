@@ -30,10 +30,10 @@ $fieldErrors = [];
 $form = [
     'title'          => '',
     'description'    => '',
-    'category'       => 'Policies',
-    'department_id'  => (int) $currentUser['department_id'],
-    'owner_user_id'  => (int) $currentUser['user_id'],
-    'classification' => in_array('Internal', $allowedClasses, true) ? 'Internal' : ($allowedClasses[0] ?? 'Public'),
+    'category'       => '',
+    'department_id'  => $canChooseAnyDept ? 0 : (int) $currentUser['department_id'],
+    'owner_user_id'  => in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Department Manager'], true) ? 0 : (int) $currentUser['user_id'],
+    'classification' => '',
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -43,9 +43,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $form['description']    = trim((string) ($_POST['description'] ?? ''));
     $form['category']       = (string) ($_POST['category'] ?? '');
     $form['department_id']  = isset($_POST['department_id']) && ctype_digit((string) $_POST['department_id'])
-        ? (int) $_POST['department_id'] : (int) $currentUser['department_id'];
+        ? (int) $_POST['department_id'] : ($canChooseAnyDept ? 0 : (int) $currentUser['department_id']);
     $form['owner_user_id']  = isset($_POST['owner_user_id']) && ctype_digit((string) $_POST['owner_user_id'])
-        ? (int) $_POST['owner_user_id'] : (int) $currentUser['user_id'];
+        ? (int) $_POST['owner_user_id'] : 0;
     $form['classification'] = (string) ($_POST['classification'] ?? '');
 
     if ($form['title'] === '' || mb_strlen($form['title']) < 3 || mb_strlen($form['title']) > 180) {
@@ -56,20 +56,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $fieldErrors['description'] = 'Please provide a document description (max 3,000 characters).';
         $errors[] = $fieldErrors['description'];
     }
-    if (!in_array($form['category'], CATEGORIES, true)) {
+    if ($form['category'] === '') {
+        $fieldErrors['category'] = 'Please select a document category.';
+        $errors[] = $fieldErrors['category'];
+    } elseif (!in_array($form['category'], CATEGORIES, true)) {
         $fieldErrors['category'] = 'Invalid document category selected.';
         $errors[] = $fieldErrors['category'];
     }
-    if (!in_array($form['classification'], CLASSIFICATIONS, true)) {
+    if ($form['classification'] === '') {
+        $fieldErrors['classification'] = 'Please select a security classification.';
+        $errors[] = $fieldErrors['classification'];
+    } elseif (!in_array($form['classification'], CLASSIFICATIONS, true)) {
         $fieldErrors['classification'] = 'Invalid document classification selected.';
         $errors[] = $fieldErrors['classification'];
     }
 
-    $deptChk = $pdo->prepare('SELECT department_id FROM departments WHERE department_id = :id LIMIT 1');
-    $deptChk->execute([':id' => $form['department_id']]);
-    if (!$deptChk->fetchColumn()) {
-        $fieldErrors['department_id'] = 'Selected department does not exist.';
+    if ($form['department_id'] <= 0) {
+        $fieldErrors['department_id'] = 'Please select an owning department.';
         $errors[] = $fieldErrors['department_id'];
+    } else {
+        $deptChk = $pdo->prepare('SELECT department_id FROM departments WHERE department_id = :id LIMIT 1');
+        $deptChk->execute([':id' => $form['department_id']]);
+        if (!$deptChk->fetchColumn()) {
+            $fieldErrors['department_id'] = 'Selected department does not exist.';
+            $errors[] = $fieldErrors['department_id'];
+        }
     }
 
     $ownerChk = $pdo->prepare('SELECT user_id FROM users WHERE user_id = :id AND account_status != "Inactive" LIMIT 1');
@@ -141,6 +152,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $titleLen = mb_strlen($form['title']);
 $descLen  = mb_strlen($form['description']);
+$pageStyles = ['assets/css/pages/upload.css'];
 
 include APP_ROOT . '/includes/header.php';
 ?>
@@ -233,6 +245,7 @@ include APP_ROOT . '/includes/header.php';
                                 aria-invalid="<?= isset($fieldErrors['category']) ? 'true' : 'false' ?>"
                                 aria-describedby="<?= isset($fieldErrors['category']) ? 'category-error' : '' ?>"
                                 required>
+                            <option value="" <?= $form['category'] === '' ? 'selected' : '' ?>>Select category...</option>
                             <?php foreach (CATEGORIES as $cat): ?>
                                 <option value="<?= e($cat) ?>" <?= $form['category'] === $cat ? 'selected' : '' ?>><?= e($cat) ?></option>
                             <?php endforeach; ?>
@@ -248,6 +261,7 @@ include APP_ROOT . '/includes/header.php';
                                 aria-invalid="<?= isset($fieldErrors['classification']) ? 'true' : 'false' ?>"
                                 aria-describedby="<?= $currentUser['role'] === 'Employee' ? 'classification-hint ' : '' ?><?= isset($fieldErrors['classification']) ? 'classification-error' : '' ?>"
                                 required>
+                            <option value="" <?= $form['classification'] === '' ? 'selected' : '' ?>>Select classification...</option>
                             <?php foreach ($allowedClasses as $cls): ?>
                                 <option value="<?= e($cls) ?>" <?= $form['classification'] === $cls ? 'selected' : '' ?>><?= e($cls) ?></option>
                             <?php endforeach; ?>
@@ -267,6 +281,7 @@ include APP_ROOT . '/includes/header.php';
                                     aria-invalid="<?= isset($fieldErrors['department_id']) ? 'true' : 'false' ?>"
                                     aria-describedby="<?= isset($fieldErrors['department_id']) ? 'department-error' : '' ?>"
                                     required>
+                                <option value="" <?= $form['department_id'] === 0 ? 'selected' : '' ?>>Select department...</option>
                                 <?php foreach ($departments as $dept): ?>
                                     <option value="<?= e($dept['department_id']) ?>" <?= $form['department_id'] === (int) $dept['department_id'] ? 'selected' : '' ?>>
                                         <?= e($dept['department_code'] . ' — ' . $dept['department_name']) ?>
@@ -287,6 +302,7 @@ include APP_ROOT . '/includes/header.php';
                             <select id="owner_user_id"
                                     name="owner_user_id"
                                     class="form-control<?= isset($fieldErrors['owner_user_id']) ? ' is-invalid' : '' ?>">
+                                <option value="" <?= $form['owner_user_id'] === 0 ? 'selected' : '' ?>>Select document owner (defaults to you)...</option>
                                 <?php foreach ($usersList as $u): ?>
                                     <option value="<?= e($u['user_id']) ?>" <?= $form['owner_user_id'] === (int) $u['user_id'] ? 'selected' : '' ?>>
                                         <?= e($u['full_name'] . ' (' . $u['username'] . ' — ' . $u['role'] . ')') ?>
@@ -379,7 +395,10 @@ include APP_ROOT . '/includes/header.php';
                 <h2 class="card-title mb-0">Submission Checklist</h2>
                 <span class="checklist-progress-pill" data-checklist-progress aria-live="polite">0 / 3</span>
             </div>
-            <p class="guide-lead">Updates automatically as you complete each section:</p>
+            <div class="checklist-progress-track" aria-hidden="true">
+                <div class="checklist-progress-bar" data-checklist-bar></div>
+            </div>
+            <p class="guide-lead">Updates automatically as you complete each input:</p>
             <ol class="security-timeline">
                 <li class="security-timeline-item is-active" data-checklist-step="details">
                     <span class="security-timeline-icon" aria-hidden="true">
@@ -389,6 +408,10 @@ include APP_ROOT . '/includes/header.php';
                     <div class="security-timeline-body">
                         <div class="security-timeline-title">Document Details</div>
                         <div class="security-timeline-desc">Enter a title (3&ndash;180 chars) and summary.</div>
+                        <ul class="checklist-subitems">
+                            <li class="checklist-subitem" data-checklist-item="title">Document Title (3&ndash;180 chars)</li>
+                            <li class="checklist-subitem" data-checklist-item="description">Description &amp; Handling Summary</li>
+                        </ul>
                     </div>
                 </li>
                 <li class="security-timeline-item" data-checklist-step="classification">
@@ -399,6 +422,11 @@ include APP_ROOT . '/includes/header.php';
                     <div class="security-timeline-body">
                         <div class="security-timeline-title">Classification &amp; Ownership</div>
                         <div class="security-timeline-desc">Confirm category, sensitivity tier, and department.</div>
+                        <ul class="checklist-subitems">
+                            <li class="checklist-subitem" data-checklist-item="category">Category</li>
+                            <li class="checklist-subitem" data-checklist-item="classification">Security Classification</li>
+                            <li class="checklist-subitem" data-checklist-item="department">Owning Department<?= $canChooseAnyDept ? '' : ' (Assigned)' ?></li>
+                        </ul>
                     </div>
                 </li>
                 <li class="security-timeline-item" data-checklist-step="file">
@@ -409,6 +437,9 @@ include APP_ROOT . '/includes/header.php';
                     <div class="security-timeline-body">
                         <div class="security-timeline-title">File Attachment</div>
                         <div class="security-timeline-desc">Attach a valid file up to 10 MB.</div>
+                        <ul class="checklist-subitems">
+                            <li class="checklist-subitem" data-checklist-item="file">Valid file attached (&le; 10 MB)</li>
+                        </ul>
                     </div>
                 </li>
             </ol>

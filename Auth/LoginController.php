@@ -55,6 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>Sign In — <?= e(APP_NAME) ?></title>
     <script src="<?= e(app_url('assets/js/theme-init.js')) ?>"></script>
     <link rel="stylesheet" href="<?= e(app_url('assets/css/style.css')) ?>">
+    <link rel="stylesheet" href="<?= e(app_url('assets/css/pages/auth.css')) ?>">
 </head>
 <body class="auth-body">
 <main class="auth-wrapper">

@@ -45,6 +45,7 @@ $activeNav = 'dashboard';
 $loadDashboardJs = true;
 
 require_once __DIR__ . '/dashboards/_components.php';
+$pageStyles = ['assets/css/pages/dashboard.css'];
 include APP_ROOT . '/includes/header.php';
 ?>
 

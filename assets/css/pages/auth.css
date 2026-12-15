@@ -1,0 +1,562 @@
+﻿/* Page-specific styles: Authentication (Login / Logout) */
+
+/* =============================================================================
+   Authentication Page (Login / Logout Confirm)
+   ============================================================================= */
+
+.auth-body {
+    min-height: 100vh;
+    background: radial-gradient(circle at 20% 20%, #172554 0%, #0f172a 55%, #020617 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+.auth-wrapper {
+    width: 100%;
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: 0 25px 50px -12px rgba(2, 6, 23, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.12);
+    background: var(--bg-surface);
+    animation: authCardEnter 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.auth-aside {
+    position: relative;
+    background: linear-gradient(155deg, #0b1120 0%, #0f172a 45%, #172554 100%);
+    color: #f8fafc;
+    padding: 36px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.auth-aside-content {
+    position: relative;
+    z-index: 2;
+    max-width: 360px;
+    animation: authFadeSlideUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.auth-brand-badge {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(59, 130, 246, 0.16);
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    color: #93c5fd;
+    margin-bottom: 18px;
+    backdrop-filter: blur(8px);
+}
+
+.auth-brand-title {
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: #f8fafc;
+    margin: 0 0 12px;
+}
+
+.auth-brand-desc {
+    font-size: 14.5px;
+    line-height: 1.65;
+    color: #cbd5e1;
+    margin: 0;
+}
+
+.auth-visual-stage {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 330px;
+}
+
+.auth-ambient-glow {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(54px);
+    pointer-events: none;
+    opacity: 0.45;
+}
+
+.auth-glow-1 {
+    width: 240px;
+    height: 240px;
+    background: #1d4ed8;
+    top: -40px;
+    left: -30px;
+    animation: authGlowDrift 10s ease-in-out infinite alternate;
+}
+
+.auth-glow-2 {
+    width: 210px;
+    height: 210px;
+    background: #0284c7;
+    bottom: 10px;
+    right: -30px;
+    animation: authGlowDrift 12s ease-in-out infinite alternate-reverse;
+}
+
+.auth-grid-overlay {
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.85) 20%, transparent 78%);
+    -webkit-mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.85) 20%, transparent 78%);
+    pointer-events: none;
+}
+
+.auth-emblem-orbit {
+    position: relative;
+    width: 280px;
+    height: 280px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.auth-orbit-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.orbit-ring-outer {
+    transform-origin: 160px 160px;
+    animation: authSpinSlow 36s linear infinite;
+}
+
+.orbit-ring-mid {
+    transform-origin: 160px 160px;
+    animation: authSpinReverse 24s linear infinite;
+}
+
+.orbit-ring-inner {
+    transform-origin: 160px 160px;
+    animation: authPulseRing 4s ease-in-out infinite;
+}
+
+.auth-shield-core {
+    position: relative;
+    width: 96px;
+    height: 96px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2;
+}
+
+.auth-shield-pulse {
+    position: absolute;
+    inset: -12px;
+    border-radius: 28px;
+    background: radial-gradient(circle, rgba(59, 130, 246, 0.45) 0%, rgba(59, 130, 246, 0) 70%);
+    animation: authCorePulse 3.2s ease-in-out infinite;
+}
+
+.auth-shield-glass {
+    position: relative;
+    width: 88px;
+    height: 88px;
+    border-radius: 24px;
+    background: linear-gradient(145deg, rgba(30, 58, 138, 0.78), rgba(15, 23, 42, 0.9));
+    border: 1px solid rgba(96, 165, 250, 0.35);
+    box-shadow:
+        0 16px 36px rgba(2, 6, 23, 0.55),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #60a5fa;
+    overflow: hidden;
+    animation: authFloatGentle 5s ease-in-out infinite;
+}
+
+.auth-shield-glass .icon-xl {
+    width: 40px;
+    height: 40px;
+    filter: drop-shadow(0 0 12px rgba(96, 165, 250, 0.5));
+}
+
+.auth-scan-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.85), transparent);
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+    animation: authScanSweep 3.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.auth-float-node {
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(96, 165, 250, 0.25);
+    box-shadow: 0 8px 20px rgba(2, 6, 23, 0.45);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #93c5fd;
+    z-index: 3;
+    transition: transform 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}
+
+.auth-float-node:hover {
+    border-color: rgba(56, 189, 248, 0.65);
+    color: #e0f2fe;
+    transform: scale(1.08);
+}
+
+.auth-float-node .icon-sm {
+    width: 18px;
+    height: 18px;
+}
+
+.node-tl {
+    top: 26px;
+    left: 26px;
+    animation: authNodeFloat 4.6s ease-in-out infinite;
+}
+
+.node-tr {
+    top: 34px;
+    right: 20px;
+    animation: authNodeFloat 5.2s ease-in-out 0.8s infinite;
+}
+
+.node-bl {
+    bottom: 34px;
+    left: 20px;
+    animation: authNodeFloat 5.0s ease-in-out 1.4s infinite;
+}
+
+.node-br {
+    bottom: 26px;
+    right: 26px;
+    animation: authNodeFloat 4.8s ease-in-out 0.4s infinite;
+}
+
+.auth-footer-note {
+    position: relative;
+    z-index: 2;
+    font-size: 11.5px;
+    color: #94a3b8;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    padding-top: 16px;
+    margin-top: 20px;
+}
+
+.auth-panel {
+    padding: 44px 40px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.auth-panel > h2,
+.auth-panel > p,
+.auth-panel > .alert,
+.auth-panel > form {
+    animation: authFadeSlideUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.auth-panel > p {
+    animation-delay: 0.06s;
+}
+
+.auth-panel > form {
+    animation-delay: 0.12s;
+}
+
+.auth-panel h2 {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    color: var(--text-primary);
+    margin-bottom: 6px;
+}
+
+.auth-panel > p.text-muted {
+    font-size: 14px;
+    line-height: 1.55;
+    letter-spacing: -0.005em;
+    color: var(--text-muted);
+    margin-bottom: 24px;
+}
+
+.auth-panel .alert {
+    font-size: 13px;
+    line-height: 1.5;
+    border-radius: 8px;
+    padding: 11px 14px;
+    margin-bottom: 20px;
+}
+
+.auth-panel .form-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+}
+
+.auth-panel .form-control {
+    font-size: 14px;
+    padding: 10px 13px;
+    border-radius: 8px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.auth-panel .form-control::placeholder {
+    color: #94a3b8;
+    font-size: 13.5px;
+    opacity: 1;
+}
+
+.auth-panel .btn-primary {
+    position: relative;
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 11px 16px;
+    border-radius: 8px;
+    margin-top: 4px;
+    transition: transform 0.18s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.auth-panel .btn-primary:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 20px -4px rgba(29, 78, 216, 0.45);
+}
+
+.auth-panel .btn-primary:active {
+    transform: translateY(0);
+}
+
+.auth-card {
+    background: var(--bg-surface);
+    border-radius: var(--radius-lg);
+    padding: 36px;
+    max-width: 480px;
+    width: 100%;
+    box-shadow: var(--shadow-lg);
+}
+
+.security-banner.security-strip {
+    position: relative;
+    margin-top: 20px;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    overflow: hidden;
+    animation: authFadeSlideUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.18s both;
+}
+
+.security-pulse-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #10b981;
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+    animation: authStatusDot 2.2s ease-out infinite;
+    flex-shrink: 0;
+}
+
+.security-strip-icons {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    position: relative;
+    z-index: 1;
+}
+
+.security-icon-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    transition: color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.security-icon-badge:hover {
+    color: var(--brand-primary);
+    border-color: var(--brand-primary);
+    transform: translateY(-2px);
+}
+
+.security-strip-wave {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(29, 78, 216, 0.06) 50%,
+        transparent 100%
+    );
+    transform: translateX(-100%);
+    animation: authWaveShimmer 4.5s ease-in-out infinite;
+    pointer-events: none;
+}
+
+@keyframes authCardEnter {
+    from {
+        opacity: 0;
+        transform: translateY(16px) scale(0.985);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes authFadeSlideUp {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes authGlowDrift {
+    0% {
+        transform: translate(0, 0) scale(1);
+    }
+    100% {
+        transform: translate(18px, 14px) scale(1.12);
+    }
+}
+
+@keyframes authSpinSlow {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes authSpinReverse {
+    from {
+        transform: rotate(360deg);
+    }
+    to {
+        transform: rotate(0deg);
+    }
+}
+
+@keyframes authPulseRing {
+    0%, 100% {
+        opacity: 0.45;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.9;
+        transform: scale(1.03);
+    }
+}
+
+@keyframes authCorePulse {
+    0%, 100% {
+        opacity: 0.5;
+        transform: scale(0.95);
+    }
+    50% {
+        opacity: 0.95;
+        transform: scale(1.1);
+    }
+}
+
+@keyframes authFloatGentle {
+    0%, 100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-6px);
+    }
+}
+
+@keyframes authNodeFloat {
+    0%, 100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-7px);
+    }
+}
+
+@keyframes authScanSweep {
+    0% {
+        top: -4px;
+        opacity: 0;
+    }
+    15% {
+        opacity: 1;
+    }
+    85% {
+        opacity: 1;
+    }
+    100% {
+        top: 100%;
+        opacity: 0;
+    }
+}
+
+@keyframes authStatusDot {
+    0% {
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+    }
+    70% {
+        box-shadow: 0 0 0 8px rgba(16, 185, 129, 0);
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    }
+}
+
+@keyframes authWaveShimmer {
+    0% {
+        transform: translateX(-100%);
+    }
+    60%, 100% {
+        transform: translateX(100%);
+    }
+}
+

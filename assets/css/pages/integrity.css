@@ -1,0 +1,398 @@
+﻿/* Page-specific styles: SHA-256 Integrity Verification Console */
+
+/* =============================================================================
+   SHA-256 Integrity Verification Console Redesign (KPI Grid, Right Toolbar, Dark Mode)
+   ============================================================================= */
+
+.integrity-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+}
+
+.integrity-kpi-card {
+    position: relative;
+    overflow: hidden;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 16px 18px;
+    box-shadow: var(--shadow-sm);
+}
+
+.integrity-kpi-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--border-strong);
+}
+
+.integrity-kpi-card--brand::before {
+    background: var(--brand-gradient);
+}
+
+.integrity-kpi-card--success::before {
+    background: var(--status-healthy-border);
+}
+
+.integrity-kpi-card--danger::before {
+    background: var(--status-critical-border);
+}
+
+.integrity-kpi-card--neutral::before {
+    background: var(--status-neutral-border);
+}
+
+.integrity-kpi-card--run::before {
+    background: var(--brand-gradient);
+}
+
+.integrity-kpi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.integrity-kpi-label {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+}
+
+.integrity-kpi-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.integrity-kpi-card--brand .integrity-kpi-icon {
+    background: var(--brand-soft);
+    color: var(--brand-primary);
+}
+
+.integrity-kpi-card--success .integrity-kpi-icon {
+    background: var(--success-bg);
+    color: var(--success);
+}
+
+.integrity-kpi-card--danger .integrity-kpi-icon {
+    background: var(--danger-bg);
+    color: var(--danger);
+}
+
+.integrity-kpi-value {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--text-primary);
+}
+
+.integrity-kpi-filter-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: var(--font-sans);
+    background: var(--danger-bg);
+    color: var(--danger);
+    border: 1px solid var(--danger-border);
+    vertical-align: middle;
+}
+
+.integrity-kpi-run-ts {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.3;
+}
+
+.integrity-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+}
+
+.integrity-toolbar .filter-pills {
+    margin-bottom: 0;
+}
+
+.integrity-toolbar .pill-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pill-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    background: rgba(15, 23, 42, 0.08);
+    color: inherit;
+}
+
+.pill-link.is-active .pill-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+.integrity-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+}
+
+.integrity-toolbar-actions .btn[disabled] {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.integrity-empty-cell {
+    padding: 36px 20px !important;
+    text-align: center;
+    background: transparent !important;
+}
+
+.integrity-empty-state {
+    max-width: 420px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.integrity-empty-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 999px;
+    background: var(--brand-soft);
+    color: var(--brand-primary);
+    margin-bottom: 4px;
+}
+
+.integrity-empty-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.integrity-empty-desc {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin: 0;
+    line-height: 1.45;
+}
+
+[data-theme="dark"] .integrity-kpi-card {
+    background: var(--bg-surface);
+    border-color: var(--border-color);
+}
+
+[data-theme="dark"] .integrity-toolbar {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+}
+
+[data-theme="dark"] .pill-count {
+    background: rgba(248, 250, 252, 0.12);
+}
+
+[data-theme="dark"] .integrity-empty-icon {
+    background: rgba(37, 99, 235, 0.18);
+    color: var(--brand-primary);
+}
+
+@media (max-width: 1120px) {
+    .integrity-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .integrity-kpi-card--run {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 600px) {
+    .integrity-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+    .integrity-toolbar-actions {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
+
+/* Dashboard Row 3 (Access Activity Heatmap + Authorized Documents) & Wide Account Security */
+.dashboard-activity-docs-grid {
+    display: grid;
+    grid-template-columns: minmax(320px, 1fr) minmax(0, 2fr);
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 20px;
+}
+
+.dashboard-activity-docs-grid > .card {
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+}
+
+.dashboard-activity-docs-grid .chart-stage {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    min-width: 0;
+}
+
+.dashboard-activity-docs-grid .docs-panel .table-wrap {
+    flex: 1 1 auto;
+}
+
+.account-sec-card--wide .account-sec-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+}
+
+.account-sec-card--wide .sessions-block {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+}
+
+@media (max-width: 1440px) {
+    .dashboard-activity-docs-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 980px) {
+    .account-sec-card--wide .account-sec-body {
+        grid-template-columns: 1fr;
+        gap: 16px;
+    }
+}
+
+/* Role-Specific Dashboard Layouts */
+.kpi-grid--4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dashboard-two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 20px;
+}
+
+.dashboard-two-col > .card {
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+}
+
+.dashboard-user-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr);
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 20px;
+}
+
+.dashboard-user-grid > .card {
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+}
+
+.user-sec-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.user-sec-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+.user-sec-row:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.user-sec-cookies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+@media (max-width: 1440px) {
+    .dashboard-user-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 1180px) {
+    .kpi-grid--4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .dashboard-two-col {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 640px) {
+    .kpi-grid--4 {
+        grid-template-columns: 1fr;
+    }
+}
+

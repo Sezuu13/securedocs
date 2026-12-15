@@ -254,6 +254,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($results)) {
 $pctVerified = $summaryTotal > 0 ? round(($summaryVerified / $summaryTotal) * 100, 1) : 0;
 $pctCompromised = $summaryTotal > 0 ? round(($summaryCompromised / $summaryTotal) * 100, 1) : 0;
 $pctUnverified = max(0, 100 - $pctVerified - $pctCompromised);
+$pageStyles = ['assets/css/pages/integrity.css'];
 
 include APP_ROOT . '/includes/header.php';
 ?>
@@ -368,10 +369,7 @@ include APP_ROOT . '/includes/header.php';
 <section class="card card-brand-top">
     <div class="card-header">
         <div>
-            <h2 class="card-title">Repository Integrity Console</h2>
-            <p class="card-subtitle">
-                Cryptographic SHA-256 verification compares each stored file against its baseline digest.
-            </p>
+            <h2 class="card-title mb-0">Repository Integrity Console</h2>
         </div>
         <?php if ($focusDocId > 0 || $statusFilter !== ''): ?>
             <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="btn btn-secondary btn-sm">Show All Documents</a>

@@ -50,7 +50,7 @@ All passwords are stored exclusively as **BCRYPT (cost=12)** hashes in MariaDB.
 
 | Username | Password | Role | Department | Account Status | Purpose in Testing |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `admin` | `HOW` | System Administrator | IT | Active | Full oversight, user mgmt, unlock accounts, ACL, reports |
+| `admin` | `Admin@Secure2026!` | System Administrator | IT | Active | Full oversight, user mgmt, unlock accounts, ACL, reports |
 | `mgr.finance` | `MgrFin@Secure2026!` | Department Manager | FIN | Active | Finance `Confidential`, Finance delete/archive, NDA (`DOC-2026-0007`) assigned |
 | `mgr.hr` | `MgrHr@Secure2026!` | Department Manager | HR | Active | Cross-dept isolation tests (cannot access/delete Finance docs) |
 | `officer.docs` | `Officer@Secure2026!` | Document Officer | IT | Active | Upload/categorize/version/archive/verify; cannot delete; assigned `DOC-2026-0008` |
@@ -148,3 +148,12 @@ All passwords are stored exclusively as **BCRYPT (cost=12)** hashes in MariaDB.
 | 8 | Upload Validation (`finfo_file`, magic bytes, 10MB, `.sdoc`, `.htaccess`) | `includes/file_security.php`, `protected_storage/.htaccess` |
 | 9 | Immutable Audit Logging & Security Monitoring | `includes/logger.php`, MariaDB triggers, `admin/audit_logs.php`, `admin/reports.php` |
 | 10 | Database Integrity (InnoDB, PK, FK, UNIQUE, ENUM, NOT NULL) | `securedocs.sql` |
+
+| Username | Password | Role | Department | Status |
+| --- | --- | --- | :---: | --- |
+| `admin` | `Admin@Secure2026!` | System Administrator | IT | Active |
+| `mgr.finance` | `MgrFin@Secure2026!` | Department Manager | FIN | Active |
+| `officer.docs` | `Officer@Secure2026!` | Document Officer | IT | Active |
+| `auditor.sec` | `Auditor@Secure2026!` | Auditor | LEG | Active |
+| `emp.alice` | `Alice@Secure2026!` | Employee | FIN | Active |
+| `inactive.user` | `Inactive@Secure2026!` | Employee | OPS | Inactive |

@@ -47,6 +47,7 @@ send_security_headers(true);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Confirm Sign Out — <?= e(APP_NAME) ?></title>
     <link rel="stylesheet" href="<?= e(app_url('assets/css/style.css')) ?>">
+    <link rel="stylesheet" href="<?= e(app_url('assets/css/pages/auth.css')) ?>">
 </head>
 <body class="auth-body">
     <main class="auth-card">

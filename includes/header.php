@@ -40,6 +40,11 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
     <title><?= e($pageTitle) ?> — <?= e(APP_NAME) ?></title>
     <script src="<?= e(app_url('assets/js/theme-init.js')) ?>"></script>
     <link rel="stylesheet" href="<?= e(app_url('assets/css/style.css')) ?>">
+    <?php if (!empty($pageStyles) && is_array($pageStyles)): ?>
+        <?php foreach ($pageStyles as $stylePath): ?>
+            <link rel="stylesheet" href="<?= e(app_url($stylePath)) ?>">
+        <?php endforeach; ?>
+    <?php endif; ?>
 </head>
 <body class="app-body"
       data-session-remaining="<?= e($remainingTimeout) ?>"

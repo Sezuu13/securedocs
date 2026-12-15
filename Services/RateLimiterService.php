@@ -15,15 +15,16 @@ if (!defined('SECUREDOCS_LOADED')) {
 
 /**
  * Checks and increments the rate-limit bucket for the current actor/IP.
- * Sends HTTP 429 + Retry-After header and exits with JSON error when exceeded.
+ *
+ * @return array{allowed:bool,current:int,remaining:int,reset_epoch:int,retry_after:int,ip:string,user_id:int}
  */
-function enforce_api_rate_limit(
+function rate_limit_check(
     PDO $pdo,
     string $scope,
-    int $maxHits = 120,
+    int $maxHits = 60,
     int $windowSeconds = 60,
     ?int $userId = null
-): void {
+): array {
     $ip = get_client_ip();
     $uid = $userId ?? (isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : 0);
     $bucketKey = hash('sha256', $scope . '|' . $uid . '|' . $ip);
@@ -60,22 +61,59 @@ function enforce_api_rate_limit(
             $pdo->rollBack();
         }
         error_log('[SecureDocs RateLimiter Error] ' . $e->getMessage());
-        return; // Fail-open on transient DB lock so dashboard does not hard-crash
+        // Fail-open on transient DB lock so requests do not hard-crash
+        return [
+            'allowed'     => true,
+            'current'     => 0,
+            'remaining'   => $maxHits,
+            'reset_epoch' => $nowTs + $windowSeconds,
+            'retry_after' => 0,
+            'ip'          => $ip,
+            'user_id'     => $uid,
+        ];
     }
 
+    $allowed = $currentHits <= $maxHits;
     $remaining = max(0, $maxHits - $currentHits);
+    $retryAfter = $allowed ? 0 : max(1, $resetEpoch - $nowTs);
+
+    return [
+        'allowed'     => $allowed,
+        'current'     => $currentHits,
+        'remaining'   => $remaining,
+        'reset_epoch' => $resetEpoch,
+        'retry_after' => $retryAfter,
+        'ip'          => $ip,
+        'user_id'     => $uid,
+    ];
+}
+
+/**
+ * Checks and increments the rate-limit bucket for the current actor/IP.
+ * Sends HTTP 429 + Retry-After header and exits with JSON error when exceeded.
+ */
+function enforce_api_rate_limit(
+    PDO $pdo,
+    string $scope,
+    int $maxHits = 120,
+    int $windowSeconds = 60,
+    ?int $userId = null
+): void {
+    $result = rate_limit_check($pdo, $scope, $maxHits, $windowSeconds, $userId);
+
     if (!headers_sent()) {
         header('X-RateLimit-Limit: ' . $maxHits);
-        header('X-RateLimit-Remaining: ' . $remaining);
-        header('X-RateLimit-Reset: ' . $resetEpoch);
+        header('X-RateLimit-Remaining: ' . $result['remaining']);
+        header('X-RateLimit-Reset: ' . $result['reset_epoch']);
     }
 
-    if ($currentHits > $maxHits) {
-        $retryAfter = max(1, $resetEpoch - $nowTs);
+    if (!$result['allowed']) {
+        $retryAfter = $result['retry_after'];
+        $uid = $result['user_id'];
         audit_log(
             $pdo,
             'UNAUTHORIZED_ACCESS_ATTEMPT',
-            sprintf('API rate limit exceeded on scope "%s" (%d/%d hits in %ds) from IP %s.', $scope, $currentHits, $maxHits, $windowSeconds, $ip),
+            sprintf('API rate limit exceeded on scope "%s" (%d/%d hits in %ds) from IP %s.', $scope, $result['current'], $maxHits, $windowSeconds, $result['ip']),
             'WARNING',
             null,
             $uid > 0 ? $uid : null,

@@ -459,16 +459,27 @@
             const deptEl = uploadForm.querySelector('[name="department_id"]');
             const fileEl = document.getElementById('document_file');
             const progressPill = checklist.querySelector('[data-checklist-progress]');
+            const progressBar = checklist.querySelector('[data-checklist-bar]');
             const stepEls = {
                 details: checklist.querySelector('[data-checklist-step="details"]'),
                 classification: checklist.querySelector('[data-checklist-step="classification"]'),
                 file: checklist.querySelector('[data-checklist-step="file"]'),
             };
+            const itemEls = {
+                title: checklist.querySelector('[data-checklist-item="title"]'),
+                description: checklist.querySelector('[data-checklist-item="description"]'),
+                category: checklist.querySelector('[data-checklist-item="category"]'),
+                classification: checklist.querySelector('[data-checklist-item="classification"]'),
+                department: checklist.querySelector('[data-checklist-item="department"]'),
+                file: checklist.querySelector('[data-checklist-item="file"]'),
+            };
 
             function syncSubmissionChecklist() {
                 const titleVal = titleEl ? titleEl.value.trim() : '';
                 const descVal = descEl ? descEl.value.trim() : '';
-                const detailsOk = titleVal.length >= 3 && titleVal.length <= 180 && descVal.length > 0;
+                const titleOk = titleVal.length >= 3 && titleVal.length <= 180;
+                const descOk = descVal.length > 0 && descVal.length <= 3000;
+                const detailsOk = titleOk && descOk;
 
                 const catOk = !catEl || catEl.value.trim().length > 0;
                 const classOk = !classSelect || classSelect.value.trim().length > 0;
@@ -481,6 +492,31 @@
                     && fileEl.files.length > 0
                     && !fileEl.classList.contains('is-invalid')
                 );
+
+                const itemStatus = {
+                    title: titleOk,
+                    description: descOk,
+                    category: catOk,
+                    classification: classOk,
+                    department: deptOk,
+                    file: fileOk,
+                };
+
+                const itemKeys = Object.keys(itemStatus);
+                let doneItems = 0;
+                itemKeys.forEach((key) => {
+                    const done = itemStatus[key];
+                    if (done) doneItems += 1;
+                    if (itemEls[key]) {
+                        itemEls[key].classList.toggle('is-done', done);
+                    }
+                });
+
+                if (progressBar) {
+                    const pct = Math.round((doneItems / itemKeys.length) * 100);
+                    progressBar.style.width = `${pct}%`;
+                    progressBar.classList.toggle('is-ready', doneItems === itemKeys.length);
+                }
 
                 const status = {
                     details: detailsOk,
@@ -600,7 +636,7 @@
      */
     function initKpiCountUp() {
         if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-        const els = document.querySelectorAll('.kpi-value, .integrity-kpi-value, .sec-kpi-value, .bento-highlight-val');
+        const els = document.querySelectorAll('.kpi-value, .integrity-kpi-value, .sec-kpi-value, .users-kpi-value, .bento-highlight-val');
         els.forEach((el, idx) => {
             if (el.classList.contains('kpi-value--neutral')) return;
             const raw = (el.textContent || '').trim();

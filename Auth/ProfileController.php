@@ -214,6 +214,7 @@ $pwDays = !empty($currentUser['password_changed_at'])
     ? (int) floor((time() - strtotime((string) $currentUser['password_changed_at'])) / 86400)
     : null;
 
+$pageStyles = ['assets/css/pages/profile.css'];
 include APP_ROOT . '/includes/header.php';
 ?>
 
