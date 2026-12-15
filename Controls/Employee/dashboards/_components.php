@@ -540,7 +540,8 @@ function render_dashboard_governance_panel(
 ): void {
     $reqCount = !empty($governance['enabled']) ? count($governance['pending_access_requests']) : 0;
     $revCount = !empty($governance['enabled']) ? count($governance['overdue_reviews']) : 0;
-    $lockCount = (!empty($governance['enabled']) && !empty($governance['is_admin'])) ? count($governance['locked_accounts']) : 0;
+    $canManageLockouts = !empty($governance['enabled']) && (!empty($governance['is_admin']) || !empty($governance['is_dept_head']));
+    $lockCount = $canManageLockouts ? count($governance['locked_accounts'] ?? []) : 0;
     ?>
     <article class="card bento-card bento-activity"<?= $id !== '' ? ' id="' . e($id) . '"' : '' ?>>
         <div class="card-header">
@@ -557,7 +558,7 @@ function render_dashboard_governance_panel(
             <button type="button" class="bento-tab" role="tab" aria-selected="false" data-gov-tab="reviews">
                 Reviews <span class="bento-tab-count"><?= e($revCount) ?></span>
             </button>
-            <?php if (!empty($governance['is_admin'])): ?>
+            <?php if ($canManageLockouts): ?>
             <button type="button" class="bento-tab" role="tab" aria-selected="false" data-gov-tab="lockouts">
                 Locked <span class="bento-tab-count"><?= e($lockCount) ?></span>
             </button>
@@ -637,7 +638,7 @@ function render_dashboard_governance_panel(
             <?php endif; ?>
         </div>
 
-        <?php if (!empty($governance['is_admin'])): ?>
+        <?php if ($canManageLockouts): ?>
         <div class="bento-tab-panel is-hidden" data-gov-panel="lockouts">
             <div class="bento-highlight-box">
                 <div>
@@ -645,10 +646,17 @@ function render_dashboard_governance_panel(
                     <div class="bento-highlight-val"><?= e($lockCount) ?></div>
                     <span class="bento-highlight-sub">Repeated auth failures</span>
                 </div>
+                <?php if (!empty($governance['is_admin'])): ?>
                 <a href="<?= e(app_url('admin/users.php')) ?>" class="btn-bento-action">
                     <?= svg_icon('users', 'icon-xs') ?>
                     <span>Manage Users</span>
                 </a>
+                <?php else: ?>
+                <a href="<?= e(app_url('documents/system_logs.php?tab=access')) ?>" class="btn-bento-action">
+                    <?= svg_icon('activity', 'icon-xs') ?>
+                    <span>Dept Login Logs</span>
+                </a>
+                <?php endif; ?>
             </div>
 
             <?php if (!empty($governance['locked_accounts'])): ?>
@@ -724,7 +732,7 @@ function render_dashboard_account_security_card(array $accountSec): void
             <div class="user-sec-row">
                 <span class="text-muted">MFA Protection</span>
                 <span class="badge <?= $mfaOk ? 'badge-verified' : 'badge-warning' ?>">
-                    <?= $mfaOk ? e('Enabled (' . $accountSec['mfa_method'] . ')') : 'Not Enabled' ?>
+                    <?= $mfaOk ? 'Enabled' : 'Off' ?>
                 </span>
             </div>
             <div class="user-sec-row">

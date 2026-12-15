@@ -78,7 +78,7 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
                 <?= svg_icon('file') ?>
                 <span>Document Vault</span>
             </a>
-            <?php if ($user !== null && $user['role'] !== 'Auditor'): ?>
+            <?php if ($user !== null && can_upload_document($user)): ?>
             <a href="<?= e(app_url('documents/upload.php')) ?>"
                class="nav-link <?= $activeNav === 'upload' ? 'is-active' : '' ?>">
                 <?= svg_icon('upload') ?>
@@ -97,6 +97,8 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
                 <?= svg_icon('alert') ?>
                 <span>Security Monitoring</span>
             </a>
+            <?php endif; ?>
+            <?php if ($user !== null && can_download_reports($user)): ?>
             <a href="<?= e(app_url('admin/reports.php')) ?>"
                class="nav-link <?= $activeNav === 'reports' ? 'is-active' : '' ?>">
                 <?= svg_icon('chart') ?>
@@ -166,15 +168,15 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
                     <span class="theme-icon-sun"><?= svg_icon('sun', 'icon-xs') ?></span>
                     <span class="theme-icon-moon"><?= svg_icon('moon', 'icon-xs') ?></span>
                 </button>
-                <?php if ($user['role'] !== 'Auditor' && $activeNav !== 'upload'): ?>
+                <?php if (can_upload_document($user) && $activeNav !== 'upload'): ?>
                 <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn-header-cta">
                     <?= svg_icon('upload', 'icon-xs') ?>
                     <span>Upload Doc</span>
                 </a>
-                <?php elseif ($user['role'] === 'Auditor'): ?>
+                <?php elseif (can_download_reports($user) && $activeNav !== 'reports'): ?>
                 <a href="<?= e(app_url('admin/reports.php')) ?>" class="btn-header-cta">
                     <?= svg_icon('download', 'icon-xs') ?>
-                    <span>Audit Reports</span>
+                    <span>Reports</span>
                 </a>
                 <?php endif; ?>
                 <div class="user-menu" id="headerUserMenu">

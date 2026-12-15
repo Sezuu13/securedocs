@@ -21,7 +21,7 @@ define('OTP_EMAIL_ENABLED', true);
 define('OTP_CODE_LENGTH', 5);
 define('OTP_EXPIRY_MINUTES', 5);
 define('OTP_MAX_ATTEMPTS', 5);
-define('OTP_RESEND_COOLDOWN_SECONDS', 180);
+define('OTP_RESEND_COOLDOWN_SECONDS', 60);
 
 // Gmail SMTP settings
 define('MAIL_HOST', 'smtp.gmail.com');

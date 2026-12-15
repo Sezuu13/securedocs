@@ -26,7 +26,8 @@ if (!in_array($currentUser['role'], $allowedRoles, true)) {
 }
 
 $isSystemWideRole = in_array($currentUser['role'], ['System Administrator', 'Auditor'], true);
-$canExport = in_array($currentUser['role'], ['System Administrator', 'Department Manager', 'Auditor'], true);
+$canTrackAuth = can_track_login_attempts($currentUser);
+$canExport = can_download_reports($currentUser);
 $departments = fetch_departments($pdo);
 
 // Server-side department scoping (never trust client-sent department_id for non-system-wide roles)
@@ -44,11 +45,17 @@ $dateTo   = (string) ($_GET['date_to'] ?? '');
 $perPage  = 25;
 $page     = isset($_GET['page']) && ctype_digit((string) $_GET['page']) ? max(1, (int) $_GET['page']) : 1;
 
+$accessActions = $canTrackAuth
+    ? ['LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED', 'LOGOUT', 'SESSION_TIMEOUT', 'SESSION_REVOKED', 'PERMISSION_GRANTED', 'PERMISSION_REVOKED', 'ACCESS_REQUEST_SUBMITTED', 'ACCESS_REQUEST_APPROVED', 'ACCESS_REQUEST_DENIED']
+    : ['LOGOUT', 'SESSION_TIMEOUT', 'SESSION_REVOKED', 'PERMISSION_GRANTED', 'PERMISSION_REVOKED', 'ACCESS_REQUEST_SUBMITTED', 'ACCESS_REQUEST_APPROVED', 'ACCESS_REQUEST_DENIED'];
+
 $tabActions = [
     'documents' => ['DOC_UPLOAD', 'DOC_VIEW', 'DOC_DOWNLOAD', 'DOC_UPDATE', 'DOC_VERSION_UPLOAD', 'DOC_ARCHIVE', 'DOC_RESTORE', 'DOC_DELETE', 'DOC_REVIEWED', 'DOCUMENT_QUARANTINED'],
     'integrity' => ['INTEGRITY_CHECK_PASS', 'INTEGRITY_TAMPER_DETECTED', 'DOCUMENT_QUARANTINED'],
-    'access'    => ['LOGIN_SUCCESS', 'LOGOUT', 'SESSION_TIMEOUT', 'SESSION_REVOKED', 'PERMISSION_GRANTED', 'PERMISSION_REVOKED', 'ACCESS_REQUEST_SUBMITTED', 'ACCESS_REQUEST_APPROVED', 'ACCESS_REQUEST_DENIED'],
-    'admin'     => ['USER_CREATED', 'USER_UPDATED', 'USER_STATUS_CHANGED', 'ROLE_CHANGED', 'ACCOUNT_UNLOCKED', 'PASSWORD_CHANGE', 'PROFILE_PHOTO_UPDATED', 'REPORT_EXPORTED'],
+    'access'    => $accessActions,
+    'admin'     => $canTrackAuth
+        ? ['USER_CREATED', 'USER_UPDATED', 'USER_STATUS_CHANGED', 'ROLE_CHANGED', 'ACCOUNT_UNLOCKED', 'PASSWORD_CHANGE', 'PROFILE_PHOTO_UPDATED', 'REPORT_EXPORTED']
+        : ['USER_CREATED', 'USER_UPDATED', 'USER_STATUS_CHANGED', 'ROLE_CHANGED', 'PASSWORD_CHANGE', 'PROFILE_PHOTO_UPDATED', 'REPORT_EXPORTED'],
 ];
 if (!array_key_exists($tab, $tabActions) && $tab !== 'all') {
     $tab = 'all';
@@ -70,6 +77,10 @@ if ($deptId > 0) {
     $where[] = '(d.department_id = :dept_doc OR u.department_id = :dept_actor)';
     $params[':dept_doc'] = $deptId;
     $params[':dept_actor'] = $deptId;
+}
+
+if (!$canTrackAuth) {
+    $where[] = "al.action_type NOT IN ('LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED')";
 }
 
 if ($tab !== 'all') {
@@ -214,6 +225,8 @@ $eventMetaMap = [
     'INTEGRITY_CHECK_PASS'     => ['Integrity Verified', 'check'],
     'INTEGRITY_TAMPER_DETECTED'=> ['Tamper Detected', 'alert'],
     'LOGIN_SUCCESS'            => ['Signed In', 'check'],
+    'LOGIN_FAILED'             => ['Failed Login', 'alert'],
+    'ACCOUNT_LOCKED'           => ['Account Locked', 'lock'],
     'LOGOUT'                   => ['Signed Out', 'logout'],
     'SESSION_TIMEOUT'          => ['Session Timed Out', 'clock'],
     'SESSION_REVOKED'          => ['Session Revoked', 'lock'],

@@ -49,7 +49,7 @@ function dashboard_role_scope(array $user): array
             'is_admin'        => false,
             'is_oversight'    => false,
             'is_dept_head'    => true,
-            'full_audit_url'  => app_url('documents/activity.php'),
+            'full_audit_url'  => app_url('documents/system_logs.php'),
             'full_audit_label'=> 'Open Dept Activity',
         ],
         'Document Officer' => [
@@ -147,7 +147,7 @@ function dashboard_fetch_authorized_docs(PDO $pdo, array $user): array
         $class   = (string) $doc['classification'];
         $acl     = $aclMap[$docId] ?? null;
 
-        if ($role === 'System Administrator') {
+        if ($role === 'System Administrator' || $role === 'Document Officer') {
             $canView = true;
             $canDownload = true;
         } elseif ($role === 'Auditor') {
@@ -212,8 +212,14 @@ function dashboard_audit_scope_sql(array $user, string $alias = 'al'): array
     $uid    = (int) $user['user_id'];
     $deptId = (int) $user['department_id'];
 
-    if (in_array($role, ['System Administrator', 'Auditor'], true)) {
+    if ($role === 'System Administrator') {
         return ['where' => '1=1', 'params' => []];
+    }
+    if ($role === 'Auditor') {
+        return [
+            'where'  => "{$alias}.action_type NOT IN ('LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED')",
+            'params' => [],
+        ];
     }
     if ($role === 'Department Manager') {
         return [
@@ -403,12 +409,14 @@ function dashboard_fetch_kpis(PDO $pdo, array $user, ?array $authorizedDocs = nu
     // Locked docs count for Employee card context when unauth_24h is 0
     $unauthHref = match ($role) {
         'System Administrator', 'Auditor' => app_url('admin/audit_logs.php?preset=unauthorized'),
-        'Department Manager'              => app_url('documents/activity.php?filter=unauthorized'),
+        'Department Manager'              => app_url('documents/system_logs.php?tab=access'),
         default                           => app_url('documents/index.php?tab=locked'),
     };
-    $failedHref = in_array($role, ['System Administrator', 'Auditor'], true)
-        ? app_url('admin/audit_logs.php?preset=auth')
-        : app_url('profile.php');
+    $failedHref = match ($role) {
+        'System Administrator' => app_url('admin/audit_logs.php?preset=auth'),
+        'Department Manager'   => app_url('documents/system_logs.php?tab=access'),
+        default                => app_url('profile.php'),
+    };
 
     $verifiedPct = $totalDocs > 0 ? round(($verifiedDocs / $totalDocs) * 100, 1) : 100.0;
 
@@ -674,7 +682,7 @@ function dashboard_fetch_kpis(PDO $pdo, array $user, ?array $authorizedDocs = nu
             ],
             $unauthCard,
             $tamperCard,
-            $failedCard,
+            $accessCard,
             $verifyCard,
         ];
     }
@@ -751,13 +759,21 @@ function dashboard_fetch_charts(PDO $pdo, array $user, string $range = '7d', ?ar
         }
     }
 
-    $seriesKeys = [
-        'LOGIN_FAILED'                  => 'Failed Logins',
-        'ACCOUNT_LOCKED'                => 'Account Lockouts',
-        'UNAUTHORIZED_ACCESS_ATTEMPT'   => 'Unauth. Views',
-        'UNAUTHORIZED_DOWNLOAD_ATTEMPT' => 'Unauth. Downloads',
-        'DOC_UPLOAD_REJECTED'           => 'Rejected Uploads',
-    ];
+    if (!can_track_login_attempts($user)) {
+        $seriesKeys = [
+            'UNAUTHORIZED_ACCESS_ATTEMPT'   => 'Unauth. Views',
+            'UNAUTHORIZED_DOWNLOAD_ATTEMPT' => 'Unauth. Downloads',
+            'DOC_UPLOAD_REJECTED'           => 'Rejected Uploads',
+        ];
+    } else {
+        $seriesKeys = [
+            'LOGIN_FAILED'                  => 'Failed Logins',
+            'ACCOUNT_LOCKED'                => 'Account Lockouts',
+            'UNAUTHORIZED_ACCESS_ATTEMPT'   => 'Unauth. Views',
+            'UNAUTHORIZED_DOWNLOAD_ATTEMPT' => 'Unauth. Downloads',
+            'DOC_UPLOAD_REJECTED'           => 'Rejected Uploads',
+        ];
+    }
     $matrix = [];
     foreach ($bucketKeys as $bk) {
         $matrix[$bk] = array_fill_keys(array_keys($seriesKeys), 0);
@@ -1290,17 +1306,22 @@ function dashboard_fetch_governance(PDO $pdo, array $user): array
         ];
     }
 
-    // 2. Locked Accounts (Admin only)
+    // 2. Locked Accounts (Admin: all; Department Manager: own department)
     $lockedAccounts = [];
-    if ($isAdmin) {
-        $lkStmt = $pdo->query(
-            'SELECT u.user_id, u.username, u.full_name, u.role, u.failed_login_count,
-                    u.locked_until, u.last_login_ip, d.department_code
-             FROM users u
-             INNER JOIN departments d ON d.department_id = u.department_id
-             WHERE u.account_status = "Locked"
-             ORDER BY u.locked_until DESC, u.user_id ASC'
-        );
+    if ($isAdmin || $role === 'Department Manager') {
+        $lkSql = 'SELECT u.user_id, u.username, u.full_name, u.role, u.failed_login_count,
+                         u.locked_until, u.last_login_ip, d.department_code
+                  FROM users u
+                  INNER JOIN departments d ON d.department_id = u.department_id
+                  WHERE u.account_status = "Locked"';
+        $lkParams = [];
+        if (!$isAdmin) {
+            $lkSql .= ' AND u.department_id = :dept_id';
+            $lkParams[':dept_id'] = $deptId;
+        }
+        $lkSql .= ' ORDER BY u.locked_until DESC, u.user_id ASC';
+        $lkStmt = $pdo->prepare($lkSql);
+        $lkStmt->execute($lkParams);
         foreach ($lkStmt->fetchAll() as $lu) {
             $lockedAccounts[] = [
                 'user_id'         => (int) $lu['user_id'],
@@ -1387,6 +1408,7 @@ function dashboard_fetch_governance(PDO $pdo, array $user): array
     return [
         'enabled'                 => true,
         'is_admin'                => $isAdmin,
+        'is_dept_head'            => ($role === 'Department Manager'),
         'pending_access_requests' => $pendingRequests,
         'locked_accounts'         => $lockedAccounts,
         'overdue_reviews'         => $overdueDocs,

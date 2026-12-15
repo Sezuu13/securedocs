@@ -73,6 +73,7 @@ function current_user(): ?array
                     u.role, u.department_id, u.account_status, u.last_login_at,
                     u.last_login_ip, u.password_changed_at, u.must_change_password,
                     u.mfa_enabled, u.mfa_method, u.mfa_enrolled_at,
+                    (u.mfa_code_hash IS NOT NULL AND u.mfa_code_hash <> "") AS has_mfa_code,
                     u.avatar_path, u.avatar_updated_at, u.theme_preference,
                     d.department_code, d.department_name
              FROM users u
@@ -243,7 +244,7 @@ function attempt_user_login(PDO $pdo, string $enteredUsername, string $password)
     $stmt = $pdo->prepare(
         'SELECT user_id, username, email, full_name, password_hash, role,
                 department_id, account_status, failed_login_count, locked_until,
-                must_change_password
+                must_change_password, mfa_enabled, mfa_method, mfa_code_hash
          FROM users
          WHERE username = :username
          LIMIT 1'
@@ -318,6 +319,23 @@ function attempt_user_login(PDO $pdo, string $enteredUsername, string $password)
     }
 
     if (password_verify($password, (string) $user['password_hash'])) {
+        if ((int) ($user['mfa_enabled'] ?? 0) === 1 && !empty($user['mfa_code_hash'])) {
+            session_regenerate_id(true);
+            unset($_SESSION['pending_otp']);
+            $_SESSION['pending_mfa'] = [
+                'user_id'    => (int) $user['user_id'],
+                'username'   => (string) $user['username'],
+                'attempts'   => 0,
+                'expires_at' => time() + (OTP_EXPIRY_MINUTES * 60),
+                'created_at' => time(),
+            ];
+
+            return [
+                'ok'           => false,
+                'mfa_required' => true,
+            ];
+        }
+
         if (defined('OTP_EMAIL_ENABLED') && OTP_EMAIL_ENABLED === true) {
             $otpSend = otp_send_login_code($pdo, $user);
             if (!$otpSend['ok']) {
@@ -332,13 +350,14 @@ function attempt_user_login(PDO $pdo, string $enteredUsername, string $password)
                 'user_id'      => (int) $user['user_id'],
                 'username'     => (string) $user['username'],
                 'masked_email' => (string) ($otpSend['masked_email'] ?? ''),
-                'expires_at'   => time() + (OTP_EXPIRY_MINUTES * 60),
+                'expires_at'   => (int) ($otpSend['expires_at'] ?? (time() + (OTP_EXPIRY_MINUTES * 60))),
                 'created_at'   => time(),
             ];
 
             return [
                 'ok'           => false,
                 'otp_required' => true,
+                'otp_reused'   => !empty($otpSend['reused']),
                 'masked_email' => (string) ($otpSend['masked_email'] ?? ''),
             ];
         }
@@ -488,10 +507,88 @@ function resend_pending_otp(PDO $pdo): array
         return ['ok' => false, 'error' => 'Account is no longer active.'];
     }
 
-    $res = otp_send_login_code($pdo, $user);
+    $res = otp_send_login_code($pdo, $user, true);
     if ($res['ok']) {
         $_SESSION['pending_otp']['masked_email'] = (string) ($res['masked_email'] ?? '');
         $_SESSION['pending_otp']['expires_at'] = time() + (OTP_EXPIRY_MINUTES * 60);
     }
     return $res;
+}
+
+/**
+ * Verifies the user's personal 4-digit MFA setup code and completes login.
+ *
+ * @return array{ok: bool, error?: string, expired?: bool, must_change_password?: bool}
+ */
+function complete_mfa_login(PDO $pdo, string $submittedCode): array
+{
+    $pending = $_SESSION['pending_mfa'] ?? null;
+    if (!is_array($pending) || empty($pending['user_id'])) {
+        return ['ok' => false, 'expired' => true, 'error' => 'Your login session expired. Please sign in again.'];
+    }
+
+    if ((int) ($pending['expires_at'] ?? 0) <= time()) {
+        unset($_SESSION['pending_mfa']);
+        return ['ok' => false, 'expired' => true, 'error' => 'Your MFA verification session expired. Please sign in again.'];
+    }
+
+    $code = trim($submittedCode);
+    if (!preg_match('/^[0-9]{4}$/', $code)) {
+        return ['ok' => false, 'error' => 'Please enter your 4-digit MFA setup code.'];
+    }
+
+    $userId = (int) $pending['user_id'];
+    $stmt = $pdo->prepare(
+        'SELECT user_id, username, email, full_name, role, department_id, account_status,
+                must_change_password, mfa_enabled, mfa_code_hash
+         FROM users
+         WHERE user_id = :id
+         LIMIT 1'
+    );
+    $stmt->execute([':id' => $userId]);
+    $user = $stmt->fetch();
+
+    if (!$user || $user['account_status'] !== 'Active') {
+        unset($_SESSION['pending_mfa']);
+        return ['ok' => false, 'expired' => true, 'error' => 'Account is no longer active. Please contact your System Administrator.'];
+    }
+
+    if ((int) ($user['mfa_enabled'] ?? 0) !== 1 || empty($user['mfa_code_hash'])) {
+        unset($_SESSION['pending_mfa']);
+        return ['ok' => false, 'expired' => true, 'error' => 'MFA is not configured on this account. Please sign in again.'];
+    }
+
+    if (!password_verify($code, (string) $user['mfa_code_hash'])) {
+        $attempts = ((int) ($pending['attempts'] ?? 0)) + 1;
+        $_SESSION['pending_mfa']['attempts'] = $attempts;
+        $maxAttempts = defined('OTP_MAX_ATTEMPTS') ? (int) OTP_MAX_ATTEMPTS : 5;
+
+        audit_log(
+            $pdo,
+            'LOGIN_FAILED',
+            sprintf('Invalid 4-digit MFA setup code for "%s" from IP %s (Attempt %d/%d).', $user['username'], get_client_ip(), $attempts, $maxAttempts),
+            'WARNING',
+            null,
+            $userId,
+            (string) $user['username']
+        );
+
+        if ($attempts >= $maxAttempts) {
+            unset($_SESSION['pending_mfa']);
+            return ['ok' => false, 'expired' => true, 'error' => 'Too many invalid MFA setup code attempts. Please sign in again.'];
+        }
+
+        return [
+            'ok'    => false,
+            'error' => sprintf('Invalid 4-digit MFA setup code. (%d attempt(s) remaining.)', $maxAttempts - $attempts),
+        ];
+    }
+
+    unset($_SESSION['pending_mfa']);
+    complete_user_login($pdo, $user);
+
+    return [
+        'ok'                   => true,
+        'must_change_password' => (int) $user['must_change_password'] === 1,
+    ];
 }

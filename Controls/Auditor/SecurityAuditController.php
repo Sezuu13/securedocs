@@ -18,6 +18,7 @@ $pageSubtitle = 'Investigate unauthorized attempts, tamper alerts, lockouts, and
 $activeNav = 'audit_logs';
 
 $isAdmin = ($currentUser['role'] === 'System Administrator');
+$canTrackAuth = can_track_login_attempts($currentUser);
 
 // Handle POST actions (session banner dismiss, incident acknowledge/assign)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -67,6 +68,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $allActions = TABLE_AUDIT_ACTION_TYPES;
+if (!$canTrackAuth) {
+    $allActions = array_values(array_diff($allActions, ['LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED']));
+}
 $perPage    = TABLE_AUDIT_PER_PAGE;
 
 $preset   = (string) ($_GET['preset'] ?? 'all');
@@ -81,7 +85,7 @@ $page     = isset($_GET['page']) && ctype_digit((string) $_GET['page']) ? max(1,
 
 if (!in_array($action, $allActions, true)) $action = '';
 if (!in_array($severity, TABLE_AUDIT_SEVERITIES, true)) $severity = '';
-if (!array_key_exists($preset, TABLE_AUDIT_PRESETS)) $preset = 'all';
+if (!array_key_exists($preset, TABLE_AUDIT_PRESETS) || (!$canTrackAuth && $preset === 'auth')) $preset = 'all';
 if (!in_array($range, ['24h', '7d', '30d'], true)) $range = '7d';
 if ($dateFrom !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) $dateFrom = '';
 if ($dateTo !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) $dateTo = '';
@@ -97,8 +101,12 @@ $filterClause = build_audit_filter_clause([
 ]);
 $whereSql = $filterClause['whereSql'];
 $params   = $filterClause['params'];
+if (!$canTrackAuth) {
+    $authExclude = "al.action_type NOT IN ('LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED')";
+    $whereSql = $whereSql !== '' ? ($whereSql . ' AND ' . $authExclude) : ('WHERE ' . $authExclude);
+}
 
-$kpis = fetch_audit_kpis($pdo);
+$kpis = fetch_audit_kpis($pdo, !$canTrackAuth);
 
 // Active integrity alert (Compromised documents)
 $compromisedAlerts = $pdo->query(
@@ -109,55 +117,63 @@ $compromisedAlerts = $pdo->query(
      ORDER BY d.last_verified_at DESC'
 )->fetchAll();
 
-// Incident correlation: group recent brute-force / lockout bursts per username + IP
+// Incident correlation: group recent brute-force / lockout bursts per username + IP (only for roles tracking login attempts)
 $correlatedIncidents = [];
-$bfRows = $pdo->query(
-    'SELECT al.log_id, al.username_snapshot, al.action_type, al.ip_address, al.description, al.severity, al.created_at,
-            u.user_id AS target_uid, u.account_status AS target_status
-     FROM audit_logs al
-     LEFT JOIN users u ON u.username = al.username_snapshot
-     WHERE al.action_type IN ("LOGIN_FAILED", "ACCOUNT_LOCKED")
-       AND al.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-     ORDER BY al.created_at ASC'
-)->fetchAll();
+if ($canTrackAuth) {
+    $bfRows = $pdo->query(
+        'SELECT al.log_id, al.username_snapshot, al.action_type, al.ip_address, al.description, al.severity, al.created_at,
+                u.user_id AS target_uid, u.account_status AS target_status
+         FROM audit_logs al
+         LEFT JOIN users u ON u.username = al.username_snapshot
+         WHERE al.action_type IN ("LOGIN_FAILED", "ACCOUNT_LOCKED")
+           AND al.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+         ORDER BY al.created_at ASC'
+    )->fetchAll();
 
-$bfGroups = [];
-foreach ($bfRows as $r) {
-    $key = ($r['username_snapshot'] ?: 'unknown') . '|' . $r['ip_address'];
-    $bfGroups[$key][] = $r;
-}
-foreach ($bfGroups as $key => $events) {
-    if (count($events) >= 3) {
-        $firstTs = strtotime((string) $events[0]['created_at']);
-        $lastTs = strtotime((string) $events[count($events) - 1]['created_at']);
-        $mins = max(1, (int) round(($lastTs - $firstTs) / 60));
-        $hasLock = false;
-        foreach ($events as $ev) {
-            if ($ev['action_type'] === 'ACCOUNT_LOCKED') $hasLock = true;
+    $bfGroups = [];
+    foreach ($bfRows as $r) {
+        $key = ($r['username_snapshot'] ?: 'unknown') . '|' . $r['ip_address'];
+        $bfGroups[$key][] = $r;
+    }
+    foreach ($bfGroups as $key => $events) {
+        if (count($events) >= 3) {
+            $firstTs = strtotime((string) $events[0]['created_at']);
+            $lastTs = strtotime((string) $events[count($events) - 1]['created_at']);
+            $mins = max(1, (int) round(($lastTs - $firstTs) / 60));
+            $hasLock = false;
+            foreach ($events as $ev) {
+                if ($ev['action_type'] === 'ACCOUNT_LOCKED') $hasLock = true;
+            }
+            $correlatedIncidents[] = [
+                'username'      => $events[0]['username_snapshot'] ?: 'unknown',
+                'ip'            => $events[0]['ip_address'],
+                'count'         => count($events),
+                'minutes'       => $mins,
+                'locked'        => $hasLock || ($events[0]['target_status'] === 'Locked'),
+                'target_uid'    => (int) ($events[0]['target_uid'] ?? 0),
+                'target_status' => (string) ($events[0]['target_status'] ?? ''),
+                'events'        => $events,
+            ];
         }
-        $correlatedIncidents[] = [
-            'username'      => $events[0]['username_snapshot'] ?: 'unknown',
-            'ip'            => $events[0]['ip_address'],
-            'count'         => count($events),
-            'minutes'       => $mins,
-            'locked'        => $hasLock || ($events[0]['target_status'] === 'Locked'),
-            'target_uid'    => (int) ($events[0]['target_uid'] ?? 0),
-            'target_status' => (string) ($events[0]['target_status'] ?? ''),
-            'events'        => $events,
-        ];
     }
 }
 
-// Time-series chart (24h / 7d / 30d) of failed logins + unauthorized attempts
+// Time-series chart (24h / 7d / 30d) of failed logins (when permitted) + unauthorized attempts
 $rangeHours = $range === '24h' ? 24 : ($range === '30d' ? 720 : 168);
 $bucketExpr = $range === '24h' ? "DATE_FORMAT(created_at, '%H:00')" : "DATE_FORMAT(created_at, '%m-%d')";
+$tsActionList = $canTrackAuth
+    ? "'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT'"
+    : "'UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT'";
+$tsAuthExpr = $canTrackAuth
+    ? "SUM(action_type IN ('LOGIN_FAILED', 'ACCOUNT_LOCKED'))"
+    : "0";
 $tsStmt = $pdo->prepare(
     "SELECT {$bucketExpr} AS bucket,
-            SUM(action_type IN ('LOGIN_FAILED', 'ACCOUNT_LOCKED')) AS auth_fail,
+            {$tsAuthExpr} AS auth_fail,
             SUM(action_type IN ('UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT')) AS unauth_cnt
      FROM audit_logs
      WHERE created_at >= DATE_SUB(NOW(), INTERVAL :hrs HOUR)
-       AND action_type IN ('LOGIN_FAILED', 'ACCOUNT_LOCKED', 'UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT')
+       AND action_type IN ({$tsActionList})
      GROUP BY bucket
      ORDER BY MIN(created_at) ASC
      LIMIT 14"
@@ -299,16 +315,6 @@ $kpiCards = [
         'url'       => app_url('admin/audit_logs.php?preset=integrity&range=' . urlencode($range)),
     ],
     [
-        'label'     => 'Account Lockouts',
-        'value'     => $lockoutCnt,
-        'caption'   => $lockoutCnt > 0 ? 'Brute-force threshold hit' : 'No locked accounts',
-        'icon'      => 'users',
-        'iconTone'  => 'rose',
-        'alertTone' => $lockoutCnt > 0 ? 'is-alert-rose' : '',
-        'active'    => ($preset === 'auth'),
-        'url'       => app_url('admin/audit_logs.php?preset=auth&range=' . urlencode($range)),
-    ],
-    [
         'label'     => 'Critical Severity',
         'value'     => $criticalCnt,
         'caption'   => $criticalCnt > 0 ? 'Requires immediate review' : 'Zero critical events',
@@ -319,6 +325,18 @@ $kpiCards = [
         'url'       => app_url('admin/audit_logs.php?preset=all&severity=CRITICAL&range=' . urlencode($range)),
     ],
 ];
+if ($canTrackAuth) {
+    array_splice($kpiCards, 3, 0, [[
+        'label'     => 'Account Lockouts',
+        'value'     => $lockoutCnt,
+        'caption'   => $lockoutCnt > 0 ? 'Brute-force threshold hit' : 'No locked accounts',
+        'icon'      => 'users',
+        'iconTone'  => 'rose',
+        'alertTone' => $lockoutCnt > 0 ? 'is-alert-rose' : '',
+        'active'    => ($preset === 'auth'),
+        'url'       => app_url('admin/audit_logs.php?preset=auth&range=' . urlencode($range)),
+    ]]);
+}
 ?>
 <section class="sec-kpi-grid" aria-label="Security Monitoring Key Metrics">
     <?php foreach ($kpiCards as $card): ?>
@@ -482,6 +500,7 @@ $kpiCards = [
 
     <div class="filter-pills">
         <?php foreach (TABLE_AUDIT_PRESETS as $key => $label): ?>
+            <?php if (!$canTrackAuth && $key === 'auth') continue; ?>
             <?php $pillUrl = app_url('admin/audit_logs.php?' . http_build_query(['preset' => $key, 'range' => $range])); ?>
             <a href="<?= e($pillUrl) ?>" class="pill-link <?= $preset === $key ? 'is-active' : '' ?>"><?= e($label) ?></a>
         <?php endforeach; ?>

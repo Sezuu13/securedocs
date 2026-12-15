@@ -68,17 +68,17 @@ switch ($action) {
         ]);
 
     case 'unlock_account':
-        if ($user['role'] !== 'System Administrator') {
+        if (!in_array($user['role'], ['System Administrator', 'Department Manager'], true)) {
             audit_log(
                 $pdo,
                 'UNAUTHORIZED_ACCESS_ATTEMPT',
-                sprintf('Non-admin %s attempted to unlock user account via dashboard API.', $user['username']),
+                sprintf('Unauthorized role (%s) %s attempted to unlock user account via dashboard API.', $user['role'], $user['username']),
                 'CRITICAL',
                 null,
                 (int) $user['user_id'],
                 (string) $user['username']
             );
-            dashboard_api_json(['ok' => false, 'error' => 'Administrator privileges required.'], 403);
+            dashboard_api_json(['ok' => false, 'error' => 'Administrator or Department Manager privileges required.'], 403);
         }
 
         $targetId = (int) ($jsonBody['user_id'] ?? ($_POST['user_id'] ?? 0));
@@ -86,11 +86,25 @@ switch ($action) {
             dashboard_api_json(['ok' => false, 'error' => 'Invalid user identifier.'], 400);
         }
 
-        $uStmt = $pdo->prepare('SELECT user_id, username, account_status FROM users WHERE user_id = :id LIMIT 1');
+        $uStmt = $pdo->prepare('SELECT user_id, username, department_id, account_status FROM users WHERE user_id = :id LIMIT 1');
         $uStmt->execute([':id' => $targetId]);
         $target = $uStmt->fetch();
         if (!$target) {
             dashboard_api_json(['ok' => false, 'error' => 'User account not found.'], 404);
+        }
+
+        if ($user['role'] === 'Department Manager' && (int) $target['department_id'] !== (int) $user['department_id']) {
+            audit_log(
+                $pdo,
+                'UNAUTHORIZED_ACCESS_ATTEMPT',
+                sprintf('Department Manager %s (dept #%d) attempted to unlock cross-department user "%s" (dept #%d).', $user['username'], (int) $user['department_id'], $target['username'], (int) $target['department_id']),
+                'CRITICAL',
+                null,
+                (int) $user['user_id'],
+                (string) $user['username'],
+                $targetId
+            );
+            dashboard_api_json(['ok' => false, 'error' => 'You can only manage login attempts and lockouts for your own department.'], 403);
         }
 
         $upd = $pdo->prepare(

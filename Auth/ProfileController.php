@@ -19,6 +19,7 @@ $activeNav = 'profile';
 
 $pwErrors = [];
 $avatarErrors = [];
+$mfaErrors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require_valid();
@@ -174,14 +175,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash_set('success', 'All other active sessions have been signed out.');
         redirect_to('profile.php');
     } elseif ($action === 'enable_mfa') {
-        $method = (string) ($_POST['mfa_method'] ?? 'TOTP');
-        if (!in_array($method, ['TOTP', 'WebAuthn', 'HardwareKey'], true)) {
-            $method = 'TOTP';
+        $setupCode = trim((string) ($_POST['mfa_setup_code'] ?? ''));
+        $confirmCode = trim((string) ($_POST['mfa_setup_code_confirm'] ?? ''));
+
+        if (!preg_match('/^[0-9]{4}$/', $setupCode)) {
+            $mfaErrors[] = 'MFA setup code must be exactly 4 digits (0-9).';
+        } elseif ($setupCode !== $confirmCode) {
+            $mfaErrors[] = 'The 4-digit MFA setup code and confirmation do not match.';
+        } else {
+            $codeHash = hash_user_password($setupCode);
+            $stmt = $pdo->prepare(
+                'UPDATE users
+                 SET mfa_enabled = 1,
+                     mfa_method = "SetupCode",
+                     mfa_code_hash = :hash,
+                     mfa_enrolled_at = NOW()
+                 WHERE user_id = :uid'
+            );
+            $stmt->execute([':hash' => $codeHash, ':uid' => (int) $currentUser['user_id']]);
+            $wasActive = ((int) $currentUser['mfa_enabled'] === 1) && !empty($currentUser['has_mfa_code']);
+            audit_log(
+                $pdo,
+                'USER_UPDATED',
+                $wasActive ? 'Updated 4-digit MFA setup code on own account.' : 'Enabled MFA with a personal 4-digit setup code.',
+                'INFO'
+            );
+            flash_set(
+                'success',
+                $wasActive
+                    ? 'Your 4-digit MFA setup code has been updated.'
+                    : 'MFA enabled with your 4-digit setup code. You will use this code instead of Email OTP on future sign-ins.'
+            );
+            redirect_to('profile.php');
         }
-        $stmt = $pdo->prepare('UPDATE users SET mfa_enabled = 1, mfa_method = :m, mfa_enrolled_at = NOW() WHERE user_id = :uid');
-        $stmt->execute([':m' => $method, ':uid' => (int) $currentUser['user_id']]);
-        audit_log($pdo, 'USER_UPDATED', sprintf('Enrolled MFA (%s) on own account.', $method), 'INFO');
-        flash_set('success', sprintf('Multi-factor authentication (%s) enabled.', $method));
+    } elseif ($action === 'disable_mfa') {
+        $stmt = $pdo->prepare(
+            'UPDATE users
+             SET mfa_enabled = 0,
+                 mfa_method = "None",
+                 mfa_code_hash = NULL,
+                 mfa_enrolled_at = NULL
+             WHERE user_id = :uid'
+        );
+        $stmt->execute([':uid' => (int) $currentUser['user_id']]);
+        audit_log($pdo, 'USER_UPDATED', 'Disabled MFA on own account; reverted to Email OTP authentication.', 'INFO');
+        flash_set('info', 'MFA disabled. Email OTP is now your main 2-step authentication.');
         redirect_to('profile.php');
     }
 }
@@ -291,18 +329,85 @@ include APP_ROOT . '/includes/header.php';
             <div class="meta-item">
                 <dt>MFA Status</dt>
                 <dd>
-                    <?php if ((int) $currentUser['mfa_enabled'] === 1): ?>
-                        <?= render_badge('status', 'Active', 'Enabled (' . ($currentUser['mfa_method'] ?: 'TOTP') . ')') ?>
-                    <?php else: ?>
-                        <div class="btn-row">
-                            <?= render_badge('status', 'Quarantined', 'Disabled') ?>
-                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                    <?php
+                    $hasMfaCode = !empty($currentUser['has_mfa_code']);
+                    $mfaActive = ((int) $currentUser['mfa_enabled'] === 1) && $hasMfaCode;
+                    ?>
+                    <?php if (!empty($mfaErrors)): ?>
+                        <div class="alert alert-error mb-2" role="alert">
+                            <span><?= e(implode(' ', $mfaErrors)) ?></span>
+                        </div>
+                    <?php endif; ?>
+                    <?php if ($mfaActive): ?>
+                        <div class="btn-row" style="align-items:center; flex-wrap:wrap; gap:8px;">
+                            <?= render_badge('status', 'Active', 'Enabled') ?>
+                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form"
+                                  data-confirm="Disable MFA? Email OTP will be used as your main authentication on next sign-in.">
                                 <?= csrf_field() ?>
-                                <input type="hidden" name="action" value="enable_mfa">
-                                <input type="hidden" name="mfa_method" value="TOTP">
-                                <button type="submit" class="btn btn-primary btn-sm">Enable MFA</button>
+                                <input type="hidden" name="action" value="disable_mfa">
+                                <button type="submit" class="btn btn-secondary btn-sm">Disable MFA (Use Email OTP)</button>
                             </form>
                         </div>
+                        <details class="mt-2">
+                            <summary class="text-xs text-muted" style="cursor:pointer;">Change 4-digit setup code</summary>
+                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="mt-2" autocomplete="off">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="enable_mfa">
+                                <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                                    <input type="password"
+                                           name="mfa_setup_code"
+                                           class="form-control"
+                                           inputmode="numeric"
+                                           pattern="[0-9]{4}"
+                                           maxlength="4"
+                                           required
+                                           placeholder="New 4-digit code"
+                                           style="width:145px;">
+                                    <input type="password"
+                                           name="mfa_setup_code_confirm"
+                                           class="form-control"
+                                           inputmode="numeric"
+                                           pattern="[0-9]{4}"
+                                           maxlength="4"
+                                           required
+                                           placeholder="Confirm code"
+                                           style="width:135px;">
+                                    <button type="submit" class="btn btn-primary btn-sm">Update Code</button>
+                                </div>
+                            </form>
+                        </details>
+                    <?php else: ?>
+                        <div class="btn-row" style="align-items:center; margin-bottom:8px;">
+                            <?= render_badge('status', 'Quarantined', 'Off (Using Email OTP)') ?>
+                        </div>
+                        <form method="post" action="<?= e(app_url('profile.php')) ?>" autocomplete="off">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="action" value="enable_mfa">
+                            <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                                <input type="password"
+                                       name="mfa_setup_code"
+                                       class="form-control"
+                                       inputmode="numeric"
+                                       pattern="[0-9]{4}"
+                                       maxlength="4"
+                                       required
+                                       placeholder="4-digit code"
+                                       style="width:130px;">
+                                <input type="password"
+                                       name="mfa_setup_code_confirm"
+                                       class="form-control"
+                                       inputmode="numeric"
+                                       pattern="[0-9]{4}"
+                                       maxlength="4"
+                                       required
+                                       placeholder="Confirm code"
+                                       style="width:130px;">
+                                <button type="submit" class="btn btn-primary btn-sm">Enable MFA</button>
+                            </div>
+                            <p class="text-xs text-muted mt-1" style="margin-bottom:0;">
+                                Set a 4-digit setup code to sign in immediately without waiting for Email OTP. Leave off to use Email OTP.
+                            </p>
+                        </form>
                     <?php endif; ?>
                 </dd>
             </div>

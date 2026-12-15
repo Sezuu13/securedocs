@@ -10,8 +10,9 @@ if (!defined('SECUREDOCS_LOADED')) {
     exit('Direct access prohibited.');
 }
 
-$currentUser = require_role(['System Administrator', 'Auditor']);
+$currentUser = require_role(['System Administrator', 'Document Officer', 'Auditor']);
 $pdo = get_db();
+$canTrackAuth = can_track_login_attempts($currentUser);
 
 $dateFrom = (string) ($_REQUEST['date_from'] ?? date('Y-m-01', strtotime('-1 month')));
 $dateTo   = (string) ($_REQUEST['date_to'] ?? date('Y-m-d'));
@@ -29,7 +30,7 @@ if (!in_array($severity, TABLE_AUDIT_SEVERITIES, true)) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'export_csv') {
     csrf_require_valid();
-    stream_audit_csv_export($pdo, $dateFrom, $dateTo, $severity);
+    stream_audit_csv_export($pdo, $dateFrom, $dateTo, $severity, !$canTrackAuth);
 }
 
 $params = [
@@ -41,6 +42,9 @@ if ($severity !== '') {
     $sevSql = ' AND al.severity = :sev';
     $params[':sev'] = $severity;
 }
+$authExcludeSql = $canTrackAuth
+    ? ''
+    : " AND al.action_type NOT IN ('LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED')";
 
 $summaryStmt = $pdo->prepare(
     "SELECT
@@ -53,23 +57,28 @@ $summaryStmt = $pdo->prepare(
         SUM(al.action_type IN ('UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT')) AS unauth,
         SUM(al.action_type = 'INTEGRITY_TAMPER_DETECTED') AS tamper
      FROM audit_logs al
-     WHERE al.created_at BETWEEN :from AND :to $sevSql"
+     WHERE al.created_at BETWEEN :from AND :to $sevSql $authExcludeSql"
 );
 $summaryStmt->execute($params);
 $summary = $summaryStmt->fetch() ?: [];
+
+$incidentActions = [
+    'UNAUTHORIZED_ACCESS_ATTEMPT',
+    'UNAUTHORIZED_DOWNLOAD_ATTEMPT',
+    'INTEGRITY_TAMPER_DETECTED',
+    'DOC_UPLOAD_REJECTED',
+];
+if ($canTrackAuth) {
+    $incidentActions[] = 'ACCOUNT_LOCKED';
+}
+$incidentActionSql = "'" . implode("','", $incidentActions) . "'";
 
 $incStmt = $pdo->prepare(
     "SELECT al.*, d.document_code
      FROM audit_logs al
      LEFT JOIN documents d ON d.document_id = al.target_document_id
      WHERE al.created_at BETWEEN :from AND :to
-       AND al.action_type IN (
-           'UNAUTHORIZED_ACCESS_ATTEMPT',
-           'UNAUTHORIZED_DOWNLOAD_ATTEMPT',
-           'INTEGRITY_TAMPER_DETECTED',
-           'ACCOUNT_LOCKED',
-           'DOC_UPLOAD_REJECTED'
-       )
+       AND al.action_type IN ({$incidentActionSql})
      ORDER BY al.log_id DESC
      LIMIT :lim"
 );

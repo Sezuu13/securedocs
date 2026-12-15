@@ -11,9 +11,23 @@ if (!defined('SECUREDOCS_LOADED')) {
 }
 
 $currentUser = require_login();
-require_not_auditor($currentUser, null, 'upload documents');
-
 $pdo = get_db();
+
+if (!can_upload_document($currentUser)) {
+    audit_log(
+        $pdo,
+        'UNAUTHORIZED_ACCESS_ATTEMPT',
+        sprintf('Role "%s" attempted to access document upload (%s).', $currentUser['role'], $_SERVER['REQUEST_URI'] ?? 'unknown'),
+        'WARNING',
+        null,
+        (int) $currentUser['user_id'],
+        (string) $currentUser['username']
+    );
+    render_access_denied(
+        'Upload Permission Required',
+        'Your account role (' . $currentUser['role'] . ') is not permitted to upload new documents. This attempt has been logged.'
+    );
+}
 
 $pageTitle = 'Upload New Document';
 $pageSubtitle = 'Files are MIME-verified, stored with randomized names in protected storage, and SHA-256 hashed.';

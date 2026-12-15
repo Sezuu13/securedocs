@@ -1332,7 +1332,28 @@
                     method: 'POST',
                     credentials: 'same-origin',
                     body: fd,
-                }).then(() => {
+                }).then(async (res) => {
+                    if (res.redirected && res.ok) {
+                        window.location.reload();
+                        return;
+                    }
+                    const html = await res.text();
+                    const doc = new DOMParser().parseFromString(html, 'text/html');
+                    const errAlert = doc.querySelector('.alert-error');
+                    if (errAlert && errAlert.textContent.trim() !== '') {
+                        saveBtn.disabled = false;
+                        modal.classList.add('is-hidden');
+                        loadedImg = null;
+                        setErr(errAlert.textContent.trim());
+                        return;
+                    }
+                    if (!res.ok) {
+                        saveBtn.disabled = false;
+                        modal.classList.add('is-hidden');
+                        loadedImg = null;
+                        setErr('Upload failed (HTTP ' + res.status + '). Please try again.');
+                        return;
+                    }
                     window.location.reload();
                 }).catch(() => {
                     saveBtn.disabled = false;
@@ -1540,7 +1561,7 @@
                 const mfaOn = d.userMfa === '1';
                 profileBadges.appendChild(makeBadge(
                     mfaOn ? 'badge--status badge-public' : 'badge--status badge-mfa-off',
-                    mfaOn ? (d.userMfaLabel || 'MFA') : 'MFA Off'
+                    mfaOn ? 'Enabled' : 'Off'
                 ));
             }
 
@@ -1599,6 +1620,75 @@
         });
     }
 
+    /**
+     * Create New Account modal with focus management and keyboard/backdrop close.
+     */
+    function initCreateUserModal() {
+        const modal = document.getElementById('createUserModal');
+        if (!modal) return;
+
+        const triggers = Array.from(document.querySelectorAll('[data-open-create-modal]'));
+        const closeBtns = Array.from(modal.querySelectorAll('[data-close-create-modal]'));
+        const firstInput = document.getElementById('new_full_name');
+        const avatarInput = document.getElementById('new_avatar_file');
+        const avatarImg = document.getElementById('newAvatarPreviewImg');
+        const avatarInitials = document.getElementById('newAvatarInitials');
+        let lastTrigger = null;
+
+        if (avatarInput && avatarImg && avatarInitials) {
+            avatarInput.addEventListener('change', () => {
+                const file = avatarInput.files && avatarInput.files[0];
+                if (!file) {
+                    avatarImg.src = '';
+                    avatarImg.classList.add('is-hidden');
+                    avatarInitials.classList.remove('is-hidden');
+                    return;
+                }
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    avatarImg.src = String(e.target?.result || '');
+                    avatarImg.classList.remove('is-hidden');
+                    avatarInitials.classList.add('is-hidden');
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function openModal(btn) {
+            lastTrigger = btn;
+            modal.classList.remove('is-hidden');
+            if (firstInput) firstInput.focus();
+        }
+
+        function closeModal() {
+            modal.classList.add('is-hidden');
+            if (lastTrigger && typeof lastTrigger.focus === 'function') {
+                lastTrigger.focus();
+            }
+        }
+
+        triggers.forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                openModal(btn);
+            });
+        });
+
+        closeBtns.forEach((btn) => {
+            btn.addEventListener('click', closeModal);
+        });
+
+        modal.addEventListener('click', (ev) => {
+            if (ev.target === modal) closeModal();
+        });
+
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape' && !modal.classList.contains('is-hidden')) {
+                closeModal();
+            }
+        });
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         initThemeToggle();
         initUserMenu();
@@ -1623,5 +1713,6 @@
         initAvatarUploader();
         initActionMenus();
         initEditUserModal();
+        initCreateUserModal();
     });
 })();

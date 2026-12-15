@@ -16,6 +16,7 @@ render_dashboard_overview($scope, $currentUser, $kpis, $accountSec, $compromised
     'actions'  => [
         ['href' => app_url('documents/verify_integrity.php'), 'label' => 'Run Integrity Check', 'icon' => 'check', 'class' => 'btn-primary btn-sm'],
         ['href' => app_url('documents/upload.php'), 'label' => 'Upload Document', 'icon' => 'upload'],
+        ['href' => app_url('admin/reports.php'), 'label' => 'Reports', 'icon' => 'chart'],
         ['href' => app_url('documents/index.php'), 'label' => 'Open Vault', 'icon' => 'file'],
     ],
 ]);

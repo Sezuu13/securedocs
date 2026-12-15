@@ -78,8 +78,11 @@ function build_audit_filter_clause(array $filters): array
  *
  * @return array<string, mixed>
  */
-function fetch_audit_kpis(PDO $pdo): array
+function fetch_audit_kpis(PDO $pdo, bool $excludeAuthTracking = false): array
 {
+    $authExcludeSql = $excludeAuthTracking
+        ? " WHERE action_type NOT IN ('LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED')"
+        : '';
     return $pdo->query(
         "SELECT
             COUNT(*) AS total_events,
@@ -87,14 +90,14 @@ function fetch_audit_kpis(PDO $pdo): array
             SUM(action_type = 'INTEGRITY_TAMPER_DETECTED') AS tamper_count,
             SUM(action_type = 'ACCOUNT_LOCKED') AS lockout_count,
             SUM(severity = 'CRITICAL') AS critical_count
-         FROM audit_logs"
+         FROM audit_logs{$authExcludeSql}"
     )->fetch() ?: [];
 }
 
 /**
  * Streams a formula-injection-safe CSV export of audit logs within the selected window.
  */
-function stream_audit_csv_export(PDO $pdo, string $dateFrom, string $dateTo, string $severity): never
+function stream_audit_csv_export(PDO $pdo, string $dateFrom, string $dateTo, string $severity, bool $excludeAuthTracking = false): never
 {
     $params = [
         ':from' => $dateFrom . ' 00:00:00',
@@ -105,6 +108,9 @@ function stream_audit_csv_export(PDO $pdo, string $dateFrom, string $dateTo, str
         $sevSql = ' AND al.severity = :sev';
         $params[':sev'] = $severity;
     }
+    $authSql = $excludeAuthTracking
+        ? " AND al.action_type NOT IN ('LOGIN_SUCCESS', 'LOGIN_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_UNLOCKED')"
+        : '';
 
     $expStmt = $pdo->prepare(
         "SELECT al.log_id, al.created_at, al.username_snapshot, al.action_type,
@@ -112,7 +118,7 @@ function stream_audit_csv_export(PDO $pdo, string $dateFrom, string $dateTo, str
                 al.severity, al.ip_address, al.description
          FROM audit_logs al
          LEFT JOIN documents d ON d.document_id = al.target_document_id
-         WHERE al.created_at BETWEEN :from AND :to $sevSql
+         WHERE al.created_at BETWEEN :from AND :to $sevSql $authSql
          ORDER BY al.log_id DESC"
     );
     $expStmt->execute($params);

@@ -23,7 +23,7 @@ render_dashboard_overview($scope, $currentUser, $kpis, $accountSec, $compromised
 
 <section class="dashboard-two-col" aria-label="Enterprise Threat and Access Telemetry">
     <?php
-    render_dashboard_chart_timeseries('Enterprise Security Events Trend', 'Failed logins, lockouts & unauthorized attempts across all departments');
+    render_dashboard_chart_timeseries('Enterprise Security Events Trend', 'Unauthorized access, download & upload events across all departments');
     render_dashboard_chart_heatmap('Enterprise Access Activity by Hour', 'Detect off-hours access anomalies (22:00–05:59)');
     ?>
 </section>

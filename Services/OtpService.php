@@ -32,11 +32,12 @@ function otp_mask_email(string $email): string
 
 /**
  * Generates a numeric OTP, stores its SHA-256 hash in `user_otps`, and sends it via Gmail SMTP.
+ * When `$forceResend` is false, reuses any active unexpired OTP for the user instead of issuing a new one.
  *
  * @param array<string, mixed> $user
- * @return array{ok: bool, masked_email?: string, expires_minutes?: int, cooldown_remaining?: int, error?: string}
+ * @return array{ok: bool, reused?: bool, masked_email?: string, expires_at?: int, expires_minutes?: int, cooldown_remaining?: int, error?: string}
  */
-function otp_send_login_code(PDO $pdo, array $user): array
+function otp_send_login_code(PDO $pdo, array $user, bool $forceResend = false): array
 {
     $userId = (int) $user['user_id'];
     $email = trim((string) ($user['email'] ?? ''));
@@ -47,6 +48,36 @@ function otp_send_login_code(PDO $pdo, array $user): array
             'ok'    => false,
             'error' => 'Your account does not have a valid email address configured for OTP.',
         ];
+    }
+
+    // Reuse an existing active, unexpired OTP on normal login so re-logins after logout use the same OTP
+    if (!$forceResend) {
+        $activeStmt = $pdo->prepare(
+            'SELECT otp_id, sent_to_email, expires_at,
+                    TIMESTAMPDIFF(SECOND, NOW(), expires_at) AS seconds_remaining
+             FROM user_otps
+             WHERE user_id = :uid
+               AND purpose = "LOGIN"
+               AND used_at IS NULL
+               AND expires_at > NOW()
+               AND attempts < :max_att
+             ORDER BY otp_id DESC
+             LIMIT 1'
+        );
+        $activeStmt->bindValue(':uid', $userId, PDO::PARAM_INT);
+        $activeStmt->bindValue(':max_att', (int) OTP_MAX_ATTEMPTS, PDO::PARAM_INT);
+        $activeStmt->execute();
+        $activeOtp = $activeStmt->fetch();
+
+        if ($activeOtp) {
+            $secondsRemaining = max(1, (int) ($activeOtp['seconds_remaining'] ?? (OTP_EXPIRY_MINUTES * 60)));
+            return [
+                'ok'           => true,
+                'reused'       => true,
+                'masked_email' => otp_mask_email((string) ($activeOtp['sent_to_email'] ?: $email)),
+                'expires_at'   => time() + $secondsRemaining,
+            ];
+        }
     }
 
     // Enforce resend cooldown
@@ -112,7 +143,7 @@ function otp_send_login_code(PDO $pdo, array $user): array
       <span style="font-size:28px;font-weight:700;letter-spacing:6px;color:#1d4ed8;font-family:Consolas,monospace;">{$safeCode}</span>
     </div>
     <p style="margin:0 0 8px;color:#475569;font-size:13px;">
-      This code expires in <strong>{$expiryMins} minutes</strong> and can only be used once.
+      This code expires in <strong>{$expiryMins} minutes</strong>.
     </p>
     <p style="margin:0;color:#64748b;font-size:12px;">
       If you did not attempt to sign in, please ignore this email or contact your System Administrator.
@@ -211,6 +242,10 @@ function otp_verify_login_code(PDO $pdo, int $userId, string $submittedCode): ar
         ];
     }
 
-    $pdo->prepare('UPDATE user_otps SET used_at = NOW() WHERE otp_id = :id')->execute([':id' => (int) $row['otp_id']]);
+    // Keep the OTP active until it expires, exceeds max attempts, or is replaced by Resend OTP
+    // so a user who gets logged out can sign back in using the same OTP.
+    if ((int) $row['attempts'] > 0) {
+        $pdo->prepare('UPDATE user_otps SET attempts = 0 WHERE otp_id = :id')->execute([':id' => (int) $row['otp_id']]);
+    }
     return ['ok' => true];
 }

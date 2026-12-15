@@ -29,7 +29,7 @@ if (!defined('OTP_MAX_ATTEMPTS')) {
     define('OTP_MAX_ATTEMPTS', 5);
 }
 if (!defined('OTP_RESEND_COOLDOWN_SECONDS')) {
-    define('OTP_RESEND_COOLDOWN_SECONDS', 180);
+    define('OTP_RESEND_COOLDOWN_SECONDS', 60);
 }
 if (!defined('MAIL_HOST')) {
     define('MAIL_HOST', 'smtp.gmail.com');

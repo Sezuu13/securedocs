@@ -94,6 +94,73 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Selected department does not exist.';
         }
 
+        $avatarRel = null;
+        if (empty($errors) && !empty($_FILES['avatar_file']) && is_array($_FILES['avatar_file']) && ($_FILES['avatar_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $file = $_FILES['avatar_file'];
+            if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                $errors[] = 'Profile photo upload failed (error code ' . (int) ($file['error'] ?? 0) . ').';
+            } elseif ((int) ($file['size'] ?? 0) <= 0 || (int) $file['size'] > 2 * 1024 * 1024) {
+                $errors[] = 'Profile photo must be between 1 byte and 2 MB.';
+            } else {
+                $tmpPath = (string) $file['tmp_name'];
+                $finfo = new finfo(FILEINFO_MIME_TYPE);
+                $realMime = (string) $finfo->file($tmpPath);
+                $allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+
+                if (!in_array($realMime, $allowedMimes, true)) {
+                    $errors[] = 'Profile photo must be JPEG, PNG, or static WebP (SVG/GIF blocked).';
+                } else {
+                    $rawBytes = file_get_contents($tmpPath);
+                    if ($rawBytes === false) {
+                        $errors[] = 'Unable to read uploaded profile photo.';
+                    } elseif ($realMime === 'image/webp' && str_contains($rawBytes, 'ANIM')) {
+                        $errors[] = 'Animated WebP profile photos are not permitted.';
+                    } else {
+                        $info = @getimagesizefromstring($rawBytes);
+                        if ($info === false || empty($info[0]) || empty($info[1])) {
+                            $errors[] = 'Invalid or corrupted profile photo.';
+                        } elseif ($info[0] > 4096 || $info[1] > 4096 || ($info[0] * $info[1]) > 16777216) {
+                            $errors[] = 'Profile photo dimensions exceed maximum allowed limits (4096x4096).';
+                        } elseif (!function_exists('imagecreatetruecolor')) {
+                            $errors[] = 'Server image processing library (GD) is unavailable.';
+                        } else {
+                            $srcImg = @imagecreatefromstring($rawBytes);
+                            if ($srcImg === false) {
+                                $errors[] = 'Could not decode profile photo payload.';
+                            } else {
+                                $srcW = imagesx($srcImg);
+                                $srcH = imagesy($srcImg);
+                                $side = min($srcW, $srcH);
+                                $srcX = (int) floor(($srcW - $side) / 2);
+                                $srcY = (int) floor(($srcH - $side) / 2);
+
+                                $dst = imagecreatetruecolor(512, 512);
+                                $white = imagecolorallocate($dst, 255, 255, 255);
+                                imagefill($dst, 0, 0, $white);
+                                imagecopyresampled($dst, $srcImg, 0, 0, $srcX, $srcY, 512, 512, $side, $side);
+                                imagedestroy($srcImg);
+
+                                $avatarDir = STORAGE_PATH . DIRECTORY_SEPARATOR . 'avatars';
+                                if (!is_dir($avatarDir)) {
+                                    @mkdir($avatarDir, 0750, true);
+                                }
+                                $randName = bin2hex(random_bytes(16)) . '.jpg';
+                                $destPath = $avatarDir . DIRECTORY_SEPARATOR . $randName;
+
+                                if (!imagejpeg($dst, $destPath, 88)) {
+                                    imagedestroy($dst);
+                                    $errors[] = 'Failed to save re-encoded profile photo.';
+                                } else {
+                                    imagedestroy($dst);
+                                    $avatarRel = 'avatars/' . $randName;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (empty($errors)) {
             $dupChk = $pdo->prepare('SELECT COUNT(*) FROM users WHERE username = :u OR email = :e OR employee_code = :c');
             $dupChk->execute([':u' => $username, ':e' => $email, ':c' => $empCode]);
@@ -108,22 +175,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'INSERT INTO users (
                     employee_code, username, email, full_name, password_hash,
                     role, department_id, account_status, must_change_password,
-                    password_changed_at, created_by
+                    password_changed_at, avatar_path, avatar_updated_at, created_by
                 ) VALUES (
                     :code, :username, :email, :full_name, :hash,
                     :role, :dept_id, "Active", 1,
-                    NOW(), :created_by
+                    NOW(), :avatar_path, :avatar_updated_at, :created_by
                 )'
             );
             $ins->execute([
-                ':code'       => $empCode,
-                ':username'   => $username,
-                ':email'      => $email,
-                ':full_name'  => $fullName,
-                ':hash'       => hash_user_password($tempPassword),
-                ':role'       => $role,
-                ':dept_id'    => $deptId,
-                ':created_by' => (int) $currentUser['user_id'],
+                ':code'              => $empCode,
+                ':username'          => $username,
+                ':email'             => $email,
+                ':full_name'         => $fullName,
+                ':hash'              => hash_user_password($tempPassword),
+                ':role'              => $role,
+                ':dept_id'           => $deptId,
+                ':avatar_path'       => $avatarRel,
+                ':avatar_updated_at' => $avatarRel !== null ? date('Y-m-d H:i:s') : null,
+                ':created_by'        => (int) $currentUser['user_id'],
             ]);
             $newUserId = (int) $pdo->lastInsertId();
 
@@ -578,7 +647,7 @@ $inactiveCount = (int) ($counts['Inactive'] ?? 0);
             <h2 class="card-title">Enterprise User Directory</h2>
             <p class="card-subtitle">Locked accounts display live remaining lockout time and can be unlocked with an audited confirmation.</p>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" data-toggle-target="createUserPanel">
+        <button type="button" class="btn btn-primary btn-sm" data-open-create-modal>
             + Create New Account
         </button>
     </div>
@@ -675,7 +744,7 @@ $inactiveCount = (int) ($counts['Inactive'] ?? 0);
                     $lastLoginLabel = $u['last_login_at'] ? format_datetime((string) $u['last_login_at']) : 'Never';
                     $lastIpLabel = $u['last_login_ip'] ? mask_ip_address((string) $u['last_login_ip'], (string) $currentUser['role']) : '—';
                     $pwAgeLabel = $pwDays === null ? 'Never' : ($pwDays . 'd');
-                    $mfaLabel = ((int) $u['mfa_enabled'] === 1) ? (string) ($u['mfa_method'] ?: 'MFA') : 'Off';
+                    $mfaLabel = ((int) $u['mfa_enabled'] === 1) ? 'Enabled' : 'Off';
                     ?>
                     <tr class="<?= $isLocked ? 'row-locked' : '' ?>">
                         <td data-label="User">
@@ -696,7 +765,7 @@ $inactiveCount = (int) ($counts['Inactive'] ?? 0);
                         </td>
                         <td data-label="MFA">
                             <?php if ((int) $u['mfa_enabled'] === 1): ?>
-                                <?= render_badge('status', 'Active', (string) ($u['mfa_method'] ?: 'MFA')) ?>
+                                <?= render_badge('status', 'Active', 'Enabled') ?>
                             <?php else: ?>
                                 <span class="badge badge--status badge-mfa-off">
                                     <?= svg_icon('alert', 'icon-xs') ?>
@@ -851,7 +920,7 @@ $editPwDays = ($editUser && !empty($editUser['password_changed_at']))
 $editLastLogin = ($editUser && !empty($editUser['last_login_at'])) ? format_datetime((string) $editUser['last_login_at']) : 'Never';
 $editLastIp = ($editUser && !empty($editUser['last_login_ip'])) ? mask_ip_address((string) $editUser['last_login_ip'], (string) $currentUser['role']) : '—';
 $editMfaOn = $editUser && (int) $editUser['mfa_enabled'] === 1;
-$editMfaLabel = $editMfaOn ? (string) ($editUser['mfa_method'] ?: 'MFA') : 'Off';
+$editMfaLabel = $editMfaOn ? 'Enabled' : 'Off';
 ?>
 <div class="modal-backdrop <?= $editUser === null ? 'is-hidden' : '' ?>" id="editUserModal" role="dialog" aria-modal="true" aria-labelledby="editUserModalTitle">
     <div class="modal-card modal-card--edit-user">
@@ -965,57 +1034,79 @@ $editMfaLabel = $editMfaOn ? (string) ($editUser['mfa_method'] ?: 'MFA') : 'Off'
     </div>
 </div>
 
-<section class="card <?= empty($errors) ? 'is-hidden' : '' ?>" id="createUserPanel">
-    <div class="card-header">
-        <div>
-            <h2 class="card-title">Create New Enterprise Account</h2>
-            <p class="card-subtitle">A strong one-time temporary password is generated server-side and forced to change on first login.</p>
+<div class="modal-backdrop <?= (empty($errors) || ($_POST['action'] ?? '') !== 'create_user') ? 'is-hidden' : '' ?>" id="createUserModal" role="dialog" aria-modal="true" aria-labelledby="createUserModalTitle">
+    <div class="modal-card modal-card--edit-user">
+        <div class="modal-header modal-header--between">
+            <div>
+                <h2 id="createUserModalTitle" class="card-title">Create New Enterprise Account</h2>
+                <p class="card-subtitle">A strong one-time temporary password is generated server-side and forced to change on first login.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm modal-close-btn" data-close-create-modal aria-label="Close create user modal">&times; Close</button>
         </div>
-    </div>
-    <form method="post" action="<?= e(app_url('admin/users.php')) ?>" autocomplete="off">
-        <?= csrf_field() ?>
-        <input type="hidden" name="action" value="create_user">
+        <form method="post" action="<?= e(app_url('admin/users.php')) ?>" enctype="multipart/form-data" autocomplete="off">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="create_user">
 
-        <div class="form-grid">
-            <div class="form-group">
-                <label class="form-label" for="new_full_name">Full Name <span class="required-mark">*</span></label>
-                <input type="text" id="new_full_name" name="full_name" class="form-control" maxlength="120" required>
+            <div class="form-group" style="display:flex; align-items:center; gap:14px; margin-bottom:14px;">
+                <span class="avatar-circle avatar-md avatar-tone-0" id="newAvatarPreview" aria-hidden="true" style="overflow:hidden; flex-shrink:0;">
+                    <span id="newAvatarInitials">SD</span>
+                    <img id="newAvatarPreviewImg" src="" alt="" class="is-hidden" style="width:100%; height:100%; object-fit:cover;">
+                </span>
+                <div style="flex:1; min-width:0;">
+                    <label class="form-label" for="new_avatar_file">Profile Picture <span class="text-xs text-muted">(Optional)</span></label>
+                    <input type="file"
+                           id="new_avatar_file"
+                           name="avatar_file"
+                           class="form-control"
+                           accept="image/jpeg,image/png,image/webp">
+                    <span class="form-hint">JPEG, PNG, or static WebP (max 2 MB).</span>
+                </div>
             </div>
-            <div class="form-group">
-                <label class="form-label" for="new_emp_code">Employee Code <span class="required-mark">*</span></label>
-                <input type="text" id="new_emp_code" name="employee_code" class="form-control" maxlength="20" placeholder="EMP-0013" required>
+
+            <div class="form-grid">
+                <div class="form-group">
+                    <label class="form-label" for="new_full_name">Full Name <span class="required-mark">*</span></label>
+                    <input type="text" id="new_full_name" name="full_name" class="form-control" maxlength="120" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new_emp_code">Employee Code <span class="required-mark">*</span></label>
+                    <input type="text" id="new_emp_code" name="employee_code" class="form-control" maxlength="20" placeholder="EMP-0013" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new_username">Username <span class="required-mark">*</span></label>
+                    <input type="text" id="new_username" name="username" class="form-control" maxlength="50" placeholder="j.dela.cruz"
+                           data-unique-check="<?= e(app_url('admin/users.php?check_unique=1&field=username')) ?>" required>
+                    <span class="form-hint" id="usernameUniqueMsg"></span>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new_email">Email Address <span class="required-mark">*</span></label>
+                    <input type="email" id="new_email" name="email" class="form-control" maxlength="120"
+                           data-unique-check="<?= e(app_url('admin/users.php?check_unique=1&field=email')) ?>" required>
+                    <span class="form-hint" id="emailUniqueMsg"></span>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new_role">Assigned Role <span class="required-mark">*</span></label>
+                    <select id="new_role" name="role" class="form-control" required>
+                        <?php foreach (ROLES as $r): ?>
+                            <option value="<?= e($r) ?>"><?= e($r) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="new_dept">Department <span class="required-mark">*</span></label>
+                    <select id="new_dept" name="department_id" class="form-control" required>
+                        <?php foreach ($departments as $d): ?>
+                            <option value="<?= e($d['department_id']) ?>"><?= e($d['department_code'] . ' — ' . $d['department_name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
             </div>
-            <div class="form-group">
-                <label class="form-label" for="new_username">Username <span class="required-mark">*</span></label>
-                <input type="text" id="new_username" name="username" class="form-control" maxlength="50" placeholder="j.dela.cruz"
-                       data-unique-check="<?= e(app_url('admin/users.php?check_unique=1&field=username')) ?>" required>
-                <span class="form-hint" id="usernameUniqueMsg"></span>
+            <div class="btn-row">
+                <button type="submit" class="btn btn-primary">Create User Account</button>
+                <button type="button" class="btn btn-secondary" data-close-create-modal>Cancel</button>
             </div>
-            <div class="form-group">
-                <label class="form-label" for="new_email">Email Address <span class="required-mark">*</span></label>
-                <input type="email" id="new_email" name="email" class="form-control" maxlength="120"
-                       data-unique-check="<?= e(app_url('admin/users.php?check_unique=1&field=email')) ?>" required>
-                <span class="form-hint" id="emailUniqueMsg"></span>
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="new_role">Assigned Role <span class="required-mark">*</span></label>
-                <select id="new_role" name="role" class="form-control" required>
-                    <?php foreach (ROLES as $r): ?>
-                        <option value="<?= e($r) ?>"><?= e($r) ?></option>
-                    <?php endforeach; ?>
-                </select>
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="new_dept">Department <span class="required-mark">*</span></label>
-                <select id="new_dept" name="department_id" class="form-control" required>
-                    <?php foreach ($departments as $d): ?>
-                        <option value="<?= e($d['department_id']) ?>"><?= e($d['department_code'] . ' — ' . $d['department_name']) ?></option>
-                    <?php endforeach; ?>
-                </select>
-            </div>
-        </div>
-        <button type="submit" class="btn btn-primary">Create User Account</button>
-    </form>
-</section>
+        </form>
+    </div>
+</div>
 
 <?php include APP_ROOT . '/includes/footer.php'; ?>

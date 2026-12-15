@@ -61,7 +61,7 @@ function can_view_document(PDO $pdo, array $doc, array $user): bool
         return false;
     }
 
-    if ($role === 'System Administrator' || $role === 'Auditor') {
+    if (in_array($role, ['System Administrator', 'Document Officer', 'Auditor'], true)) {
         return true;
     }
 
@@ -99,7 +99,7 @@ function can_download_document(PDO $pdo, array $doc, array $user): bool
         return false;
     }
 
-    if ($role === 'System Administrator') {
+    if (in_array($role, ['System Administrator', 'Document Officer'], true)) {
         return true;
     }
 
@@ -128,10 +128,18 @@ function can_download_document(PDO $pdo, array $doc, array $user): bool
 function allowed_upload_classifications(array $user): array
 {
     return match ($user['role']) {
-        'System Administrator', 'Department Manager', 'Document Officer' => CLASSIFICATIONS,
-        'Employee' => ['Public', 'Internal'],
-        default    => [],
+        'Document Officer' => CLASSIFICATIONS,
+        'Employee'         => ['Public', 'Internal'],
+        default            => [],
     };
+}
+
+/**
+ * Checks whether the user is permitted to upload new documents.
+ */
+function can_upload_document(array $user): bool
+{
+    return !empty(allowed_upload_classifications($user));
 }
 
 /**
@@ -140,13 +148,13 @@ function allowed_upload_classifications(array $user): array
 function can_upload_with_scope(array $user, string $classification, int $departmentId): bool
 {
     $role = (string) $user['role'];
-    if ($role === 'Auditor') {
+    if (!can_upload_document($user)) {
         return false;
     }
     if (!in_array($classification, allowed_upload_classifications($user), true)) {
         return false;
     }
-    if ($role === 'System Administrator' || $role === 'Document Officer') {
+    if ($role === 'Document Officer') {
         return true;
     }
     return $departmentId === (int) $user['department_id'];
@@ -158,16 +166,13 @@ function can_upload_with_scope(array $user, string $classification, int $departm
 function can_edit_document(array $doc, array $user): bool
 {
     $role = (string) $user['role'];
-    if ($role === 'Auditor') {
-        return false;
-    }
     if ($role === 'System Administrator') {
-        return true;
+        return false;
     }
     if ((int) ($doc['is_soft_deleted'] ?? 0) === 1 || ($doc['status'] ?? '') === 'Deleted') {
         return false;
     }
-    if ($role === 'Document Officer') {
+    if (in_array($role, ['Document Officer', 'Auditor'], true)) {
         return true;
     }
     if ($role === 'Department Manager') {
@@ -185,16 +190,13 @@ function can_edit_document(array $doc, array $user): bool
 function can_archive_document(array $doc, array $user): bool
 {
     $role = (string) $user['role'];
-    if ($role === 'Auditor') {
-        return false;
-    }
     if ($role === 'System Administrator') {
-        return true;
+        return false;
     }
     if ((int) ($doc['is_soft_deleted'] ?? 0) === 1 || ($doc['status'] ?? '') === 'Deleted') {
         return false;
     }
-    if ($role === 'Document Officer') {
+    if (in_array($role, ['Document Officer', 'Auditor'], true)) {
         return true;
     }
     if ($role === 'Department Manager') {
@@ -209,13 +211,13 @@ function can_archive_document(array $doc, array $user): bool
 function can_delete_document(array $doc, array $user): bool
 {
     $role = (string) $user['role'];
-    if ($role === 'Auditor' || $role === 'Document Officer') {
+    if (in_array($role, ['System Administrator', 'Auditor'], true)) {
         return false;
     }
     if ((int) ($doc['is_soft_deleted'] ?? 0) === 1 || ($doc['status'] ?? '') === 'Deleted') {
         return false;
     }
-    if ($role === 'System Administrator') {
+    if ($role === 'Document Officer') {
         return true;
     }
     if ($role === 'Department Manager') {
@@ -235,19 +237,13 @@ function can_delete_document(array $doc, array $user): bool
 function can_upload_version(PDO $pdo, array $doc, array $user): bool
 {
     $role = (string) $user['role'];
-    if ($role === 'Auditor') {
+    if (in_array($role, ['System Administrator', 'Auditor'], true)) {
         return false;
     }
     if ((int) ($doc['is_soft_deleted'] ?? 0) === 1 || ($doc['status'] ?? '') === 'Deleted') {
         return false;
     }
-    if ($role === 'System Administrator') {
-        return true;
-    }
     if ($role === 'Document Officer') {
-        if ($doc['classification'] === 'Restricted') {
-            return has_explicit_doc_permission($pdo, (int) $doc['document_id'], (int) $user['user_id'], true);
-        }
         return true;
     }
     if ($role === 'Department Manager') {
@@ -301,4 +297,21 @@ function can_manage_users(array $user): bool
 function can_view_dept_activity(array $user): bool
 {
     return in_array($user['role'], ['System Administrator', 'Department Manager', 'Auditor'], true);
+}
+
+/**
+ * Checks whether the user can access and download compliance/audit reports.
+ */
+function can_download_reports(array $user): bool
+{
+    return in_array($user['role'], ['System Administrator', 'Document Officer', 'Auditor'], true);
+}
+
+/**
+ * Checks whether the user can view/manage login attempts and account lockouts.
+ * System Administrators have system-wide access; Department Managers are scoped to their department.
+ */
+function can_track_login_attempts(array $user): bool
+{
+    return in_array($user['role'], ['System Administrator', 'Department Manager'], true);
 }

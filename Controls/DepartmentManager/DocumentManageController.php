@@ -11,7 +11,6 @@ if (!defined('SECUREDOCS_LOADED')) {
 }
 
 $currentUser = require_login();
-require_not_auditor($currentUser, null, 'edit, archive, or delete documents');
 
 $pdo = get_db();
 
@@ -165,7 +164,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Invalid classification selected.';
     }
 
-    if (!in_array($currentUser['role'], ['System Administrator', 'Document Officer'], true)) {
+    if (!in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Auditor'], true)) {
         $newDeptId = (int) $doc['department_id'];
         $newOwnerId = $currentUser['role'] === 'Department Manager' ? $newOwnerId : (int) $doc['owner_user_id'];
         if ($currentUser['role'] === 'Employee' && !in_array($newClass, ['Public', 'Internal'], true)) {
