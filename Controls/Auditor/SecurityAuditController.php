@@ -166,19 +166,6 @@ $tsStmt->bindValue(':hrs', $rangeHours, PDO::PARAM_INT);
 $tsStmt->execute();
 $timeSeries = $tsStmt->fetchAll();
 
-// Hour-of-day heatmap (0..23) for off-hours access monitoring
-$hmRows = $pdo->query(
-    'SELECT HOUR(created_at) AS hr, COUNT(*) AS cnt
-     FROM audit_logs
-     WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-     GROUP BY hr'
-)->fetchAll();
-$hourCounts = array_fill(0, 24, 0);
-foreach ($hmRows as $hm) {
-    $hourCounts[(int) $hm['hr']] = (int) $hm['cnt'];
-}
-$maxHourCount = max(1, max($hourCounts));
-
 $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM audit_logs al $whereSql");
 $cntStmt->execute($params);
 $totalRows  = (int) $cntStmt->fetchColumn();
@@ -272,42 +259,90 @@ include APP_ROOT . '/includes/header.php';
     </div>
 <?php endif; ?>
 
-<section class="grid-stats">
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Total Audit Events</div>
-            <div class="stat-value"><?= e((int) ($kpis['total_events'] ?? 0)) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-blue"><?= svg_icon('activity', 'icon-md') ?></div>
-    </div>
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Unauthorized Attempts</div>
-            <div class="stat-value <?= (int) ($kpis['unauth_count'] ?? 0) > 0 ? 'text-danger' : '' ?>"><?= e((int) ($kpis['unauth_count'] ?? 0)) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-amber"><?= svg_icon('lock', 'icon-md') ?></div>
-    </div>
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Integrity Violations</div>
-            <div class="stat-value <?= (int) ($kpis['tamper_count'] ?? 0) > 0 ? 'text-danger' : '' ?>"><?= e((int) ($kpis['tamper_count'] ?? 0)) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-red"><?= svg_icon('alert', 'icon-md') ?></div>
-    </div>
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Account Lockouts</div>
-            <div class="stat-value"><?= e((int) ($kpis['lockout_count'] ?? 0)) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-rose"><?= svg_icon('users', 'icon-md') ?></div>
-    </div>
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Critical Severity</div>
-            <div class="stat-value <?= (int) ($kpis['critical_count'] ?? 0) > 0 ? 'text-danger' : '' ?>"><?= e((int) ($kpis['critical_count'] ?? 0)) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-red"><?= svg_icon('shield', 'icon-md') ?></div>
-    </div>
+<?php
+$totalEventsCnt  = (int) ($kpis['total_events'] ?? 0);
+$unauthCnt       = (int) ($kpis['unauth_count'] ?? 0);
+$tamperCnt       = (int) ($kpis['tamper_count'] ?? 0);
+$lockoutCnt      = (int) ($kpis['lockout_count'] ?? 0);
+$criticalCnt     = (int) ($kpis['critical_count'] ?? 0);
+
+$kpiCards = [
+    [
+        'label'     => 'Total Audit Events',
+        'value'     => $totalEventsCnt,
+        'caption'   => 'Tamper-evident trail',
+        'icon'      => 'activity',
+        'iconTone'  => 'blue',
+        'alertTone' => '',
+        'active'    => ($preset === 'all' && $severity === '' && $action === '' && $userId === 0 && $search === '' && $dateFrom === '' && $dateTo === ''),
+        'url'       => app_url('admin/audit_logs.php?preset=all&range=' . urlencode($range)),
+    ],
+    [
+        'label'     => 'Unauthorized Attempts',
+        'value'     => $unauthCnt,
+        'caption'   => $unauthCnt > 0 ? 'Blocked access / downloads' : 'No blocked attempts',
+        'icon'      => 'lock',
+        'iconTone'  => 'amber',
+        'alertTone' => $unauthCnt > 0 ? 'is-alert-amber' : '',
+        'active'    => ($preset === 'unauthorized'),
+        'url'       => app_url('admin/audit_logs.php?preset=unauthorized&range=' . urlencode($range)),
+    ],
+    [
+        'label'     => 'Integrity Violations',
+        'value'     => $tamperCnt,
+        'caption'   => $tamperCnt > 0 ? 'SHA-256 mismatch detected' : 'All hashes verified',
+        'icon'      => 'alert',
+        'iconTone'  => 'red',
+        'alertTone' => $tamperCnt > 0 ? 'is-alert-danger' : '',
+        'active'    => ($preset === 'integrity'),
+        'url'       => app_url('admin/audit_logs.php?preset=integrity&range=' . urlencode($range)),
+    ],
+    [
+        'label'     => 'Account Lockouts',
+        'value'     => $lockoutCnt,
+        'caption'   => $lockoutCnt > 0 ? 'Brute-force threshold hit' : 'No locked accounts',
+        'icon'      => 'users',
+        'iconTone'  => 'rose',
+        'alertTone' => $lockoutCnt > 0 ? 'is-alert-rose' : '',
+        'active'    => ($preset === 'auth'),
+        'url'       => app_url('admin/audit_logs.php?preset=auth&range=' . urlencode($range)),
+    ],
+    [
+        'label'     => 'Critical Severity',
+        'value'     => $criticalCnt,
+        'caption'   => $criticalCnt > 0 ? 'Requires immediate review' : 'Zero critical events',
+        'icon'      => 'shield',
+        'iconTone'  => 'red',
+        'alertTone' => $criticalCnt > 0 ? 'is-alert-danger' : '',
+        'active'    => ($severity === 'CRITICAL'),
+        'url'       => app_url('admin/audit_logs.php?preset=all&severity=CRITICAL&range=' . urlencode($range)),
+    ],
+];
+?>
+<section class="sec-kpi-grid" aria-label="Security Monitoring Key Metrics">
+    <?php foreach ($kpiCards as $card): ?>
+        <?php $hasAlert = $card['alertTone'] !== ''; ?>
+        <a href="<?= e($card['url']) ?>"
+           class="sec-kpi-card <?= e($card['alertTone']) ?> <?= $card['active'] ? 'is-active' : '' ?>"
+           aria-current="<?= $card['active'] ? 'true' : 'false' ?>">
+            <div class="sec-kpi-top">
+                <span class="sec-kpi-label"><?= e($card['label']) ?></span>
+                <span class="sec-kpi-icon stat-icon-<?= e($card['iconTone']) ?>">
+                    <?= svg_icon($card['icon'], 'icon') ?>
+                </span>
+            </div>
+            <div class="sec-kpi-value"><?= e(number_format($card['value'])) ?></div>
+            <div class="sec-kpi-footer">
+                <span class="sec-kpi-caption">
+                    <span class="sec-kpi-dot <?= $hasAlert ? 'is-alert' : ($card['active'] ? 'is-active' : '') ?>" aria-hidden="true"></span>
+                    <span><?= e($card['caption']) ?></span>
+                </span>
+                <span class="sec-kpi-arrow" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                </span>
+            </div>
+        </a>
+    <?php endforeach; ?>
 </section>
 
 <!-- Correlated Security Incidents -->
@@ -367,13 +402,23 @@ include APP_ROOT . '/includes/header.php';
 </section>
 <?php endif; ?>
 
-<!-- Threat Analytics: Time-Series + Off-Hours Heatmap -->
-<div class="grid-two">
-    <section class="card">
-        <div class="card-header">
-            <div>
-                <h2 class="card-title">Threat Activity Trend</h2>
-                <p class="card-subtitle">Failed logins and unauthorized access attempts stacked by type.</p>
+<!-- Threat Analytics: Time-Series Trend -->
+<section class="card sec-trend-card">
+    <div class="card-header sec-trend-header">
+        <div>
+            <h2 class="card-title">Threat Activity Trend</h2>
+            <p class="card-subtitle">Failed logins and unauthorized access attempts stacked by period.</p>
+        </div>
+        <div class="sec-trend-controls">
+            <div class="sec-trend-legend" aria-label="Chart legend">
+                <span class="sec-legend-item">
+                    <span class="sec-legend-dot sec-legend-dot--auth"></span>
+                    Auth Failures
+                </span>
+                <span class="sec-legend-item">
+                    <span class="sec-legend-dot sec-legend-dot--unauth"></span>
+                    Unauthorized Attempts
+                </span>
             </div>
             <div class="filter-pills mb-0">
                 <?php foreach (['24h', '7d', '30d'] as $rOpt): ?>
@@ -382,63 +427,46 @@ include APP_ROOT . '/includes/header.php';
                 <?php endforeach; ?>
             </div>
         </div>
-        <?php if (empty($timeSeries)): ?>
-            <p class="empty-state">No threat events recorded in the selected <?= e($range) ?> window.</p>
-        <?php else: ?>
-            <?php
-            $maxBucket = 1;
-            foreach ($timeSeries as $tsRow) {
-                $sum = (int) $tsRow['auth_fail'] + (int) $tsRow['unauth_cnt'];
-                if ($sum > $maxBucket) $maxBucket = $sum;
-            }
-            ?>
-            <div class="bar-list">
-                <?php foreach ($timeSeries as $tsRow): ?>
-                    <?php
-                    $af = (int) $tsRow['auth_fail'];
-                    $ua = (int) $tsRow['unauth_cnt'];
-                    $tot = $af + $ua;
-                    $afPct = round(($af / $maxBucket) * 100, 1);
-                    $uaPct = round(($ua / $maxBucket) * 100, 1);
-                    ?>
-                    <div class="bar-row">
-                        <div class="bar-label">
-                            <span class="mono text-xs"><?= e($tsRow['bucket']) ?></span>
-                            <span class="mono text-xs"><?= e($af) ?> auth / <?= e($ua) ?> unauth (<?= e($tot) ?>)</span>
-                        </div>
-                        <div class="stacked-bar">
-                            <span class="stacked-bar-seg--compromised" data-bar-width="<?= e($afPct) ?>" title="Auth failures: <?= e($af) ?>"></span>
-                            <span class="bar-fill-confidential" data-bar-width="<?= e($uaPct) ?>" title="Unauthorized attempts: <?= e($ua) ?>"></span>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        <?php endif; ?>
-    </section>
-
-    <section class="card">
-        <div class="card-header">
-            <div>
-                <h2 class="card-title">Hour-of-Day Access Heatmap (30d)</h2>
-                <p class="card-subtitle">Dashed cells indicate off-hours access (00:00–06:00 and 20:00–23:00).</p>
-            </div>
+    </div>
+    <?php if (empty($timeSeries)): ?>
+        <div class="empty-state sec-trend-empty">
+            <?= svg_icon('shield', 'icon-md') ?>
+            <span>No threat events recorded in the selected <?= e($range) ?> window.</span>
         </div>
-        <div class="heatmap-row" style="grid-template-columns: repeat(12, minmax(18px, 1fr)); gap: 6px;">
-            <?php for ($h = 0; $h < 24; $h++): ?>
+    <?php else: ?>
+        <?php
+        $maxBucket = 1;
+        foreach ($timeSeries as $tsRow) {
+            $sum = (int) $tsRow['auth_fail'] + (int) $tsRow['unauth_cnt'];
+            if ($sum > $maxBucket) $maxBucket = $sum;
+        }
+        ?>
+        <div class="sec-trend-list">
+            <?php foreach ($timeSeries as $tsRow): ?>
                 <?php
-                $cnt = $hourCounts[$h];
-                $isOff = ($h < 6 || $h >= 20);
-                $lvl = $cnt === 0 ? '' : ($cnt >= $maxHourCount * 0.66 ? 'bar-fill-danger' : ($cnt >= $maxHourCount * 0.33 ? 'bar-fill-confidential' : 'bar-fill-internal'));
+                $af = (int) $tsRow['auth_fail'];
+                $ua = (int) $tsRow['unauth_cnt'];
+                $tot = $af + $ua;
+                $afPct = round(($af / $maxBucket) * 100, 1);
+                $uaPct = round(($ua / $maxBucket) * 100, 1);
                 ?>
-                <div class="heatmap-cell <?= $isOff ? 'heatmap-cell--offhours' : '' ?> <?= e($lvl) ?>"
-                     style="height:28px;display:flex;align-items:center;justify-content:center;font-size:10px;"
-                     title="<?= sprintf('%02d:00 — %d events%s', $h, $cnt, $isOff ? ' (off-hours)' : '') ?>">
-                    <?= sprintf('%02d', $h) ?>
+                <div class="sec-trend-row">
+                    <span class="sec-trend-bucket mono"><?= e($tsRow['bucket']) ?></span>
+                    <div class="stacked-bar sec-trend-bar" title="<?= e($tsRow['bucket']) ?>: <?= e($af) ?> auth failures, <?= e($ua) ?> unauthorized attempts">
+                        <span class="stacked-bar-seg--compromised" data-bar-width="<?= e($afPct) ?>"></span>
+                        <span class="bar-fill-confidential" data-bar-width="<?= e($uaPct) ?>"></span>
+                    </div>
+                    <span class="sec-trend-counts mono">
+                        <span class="text-muted"><?= e($af) ?> auth</span>
+                        <span class="sec-dot-sep">&middot;</span>
+                        <span class="text-muted"><?= e($ua) ?> unauth</span>
+                        <strong class="sec-trend-total"><?= e($tot) ?></strong>
+                    </span>
                 </div>
-            <?php endfor; ?>
+            <?php endforeach; ?>
         </div>
-    </section>
-</div>
+    <?php endif; ?>
+</section>
 
 <section class="card">
     <div class="card-header">
@@ -458,60 +486,67 @@ include APP_ROOT . '/includes/header.php';
         <?php endforeach; ?>
     </div>
 
-    <form method="get" action="<?= e(app_url('admin/audit_logs.php')) ?>" class="filter-bar">
+    <form method="get" action="<?= e(app_url('admin/audit_logs.php')) ?>" class="filter-bar vault-filter-bar sec-filter-bar">
         <input type="hidden" name="preset" value="<?= e($preset) ?>">
         <input type="hidden" name="range" value="<?= e($range) ?>">
 
-        <div class="filter-field filter-field-lg">
-            <label for="audit_q">Keyword / Username / IP</label>
-            <input type="text" id="audit_q" name="q" class="form-control" value="<?= e($search) ?>" placeholder="Search descriptions, usernames, IPs..." data-debounced-search>
+        <div class="vault-filter-search-row">
+            <div class="filter-field vault-search-field">
+                <label for="audit_q">Keyword / Username / IP</label>
+                <div class="vault-search-input-wrap">
+                    <?= svg_icon('search', 'icon') ?>
+                    <input type="text" id="audit_q" name="q" class="form-control" value="<?= e($search) ?>" placeholder="Search descriptions, usernames, IPs..." data-debounced-search>
+                </div>
+            </div>
+
+            <div class="btn-row vault-filter-actions">
+                <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                <a href="<?= e(app_url('admin/audit_logs.php')) ?>" class="btn btn-secondary btn-sm">Reset</a>
+            </div>
         </div>
 
-        <div class="filter-field">
-            <label for="audit_user">User</label>
-            <select id="audit_user" name="user_id" class="form-control" data-auto-submit>
-                <option value="0">All Users</option>
-                <?php foreach ($usersList as $u): ?>
-                    <option value="<?= e($u['user_id']) ?>" <?= $userId === (int) $u['user_id'] ? 'selected' : '' ?>>
-                        <?= e($u['username'] . ' (' . $u['full_name'] . ')') ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </div>
+        <div class="vault-filter-grid sec-filter-grid">
+            <div class="filter-field">
+                <label for="audit_user">User</label>
+                <select id="audit_user" name="user_id" class="form-control" data-auto-submit>
+                    <option value="0">All Users</option>
+                    <?php foreach ($usersList as $u): ?>
+                        <option value="<?= e($u['user_id']) ?>" <?= $userId === (int) $u['user_id'] ? 'selected' : '' ?>>
+                            <?= e($u['username'] . ' (' . $u['full_name'] . ')') ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
 
-        <div class="filter-field">
-            <label for="audit_action">Action Type</label>
-            <select id="audit_action" name="action_type" class="form-control" data-auto-submit>
-                <option value="">All Actions</option>
-                <?php foreach ($allActions as $act): ?>
-                    <option value="<?= e($act) ?>" <?= $action === $act ? 'selected' : '' ?>><?= e($act) ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
+            <div class="filter-field">
+                <label for="audit_action">Action Type</label>
+                <select id="audit_action" name="action_type" class="form-control" data-auto-submit>
+                    <option value="">All Actions</option>
+                    <?php foreach ($allActions as $act): ?>
+                        <option value="<?= e($act) ?>" <?= $action === $act ? 'selected' : '' ?>><?= e($act) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
 
-        <div class="filter-field">
-            <label for="audit_severity">Severity</label>
-            <select id="audit_severity" name="severity" class="form-control" data-auto-submit>
-                <option value="">All Severities</option>
-                <?php foreach (TABLE_AUDIT_SEVERITIES as $sev): ?>
-                    <option value="<?= e($sev) ?>" <?= $severity === $sev ? 'selected' : '' ?>><?= e($sev) ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
+            <div class="filter-field">
+                <label for="audit_severity">Severity</label>
+                <select id="audit_severity" name="severity" class="form-control" data-auto-submit>
+                    <option value="">All Severities</option>
+                    <?php foreach (TABLE_AUDIT_SEVERITIES as $sev): ?>
+                        <option value="<?= e($sev) ?>" <?= $severity === $sev ? 'selected' : '' ?>><?= e($sev) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
 
-        <div class="filter-field">
-            <label for="audit_from">Date From</label>
-            <input type="date" id="audit_from" name="date_from" class="form-control" value="<?= e($dateFrom) ?>">
-        </div>
+            <div class="filter-field">
+                <label for="audit_from">Date From</label>
+                <input type="date" id="audit_from" name="date_from" class="form-control" value="<?= e($dateFrom) ?>">
+            </div>
 
-        <div class="filter-field">
-            <label for="audit_to">Date To</label>
-            <input type="date" id="audit_to" name="date_to" class="form-control" value="<?= e($dateTo) ?>">
-        </div>
-
-        <div class="btn-row">
-            <button type="submit" class="btn btn-primary btn-sm">Filter</button>
-            <a href="<?= e(app_url('admin/audit_logs.php')) ?>" class="btn btn-secondary btn-sm">Reset</a>
+            <div class="filter-field">
+                <label for="audit_to">Date To</label>
+                <input type="date" id="audit_to" name="date_to" class="form-control" value="<?= e($dateTo) ?>">
+            </div>
         </div>
     </form>
 
@@ -527,15 +562,17 @@ include APP_ROOT . '/includes/header.php';
         </div>
     <?php endif; ?>
 
-    <div class="text-xs text-muted mb-2" aria-live="polite">
-        Showing <strong class="mono"><?= e($totalRows > 0 ? ($offset + 1) : 0) ?>–<?= e(min($offset + $perPage, $totalRows)) ?></strong> of <strong class="mono"><?= e($totalRows) ?></strong> events
+    <div class="sec-table-toolbar">
+        <div class="text-xs text-muted" aria-live="polite">
+            Showing <strong class="mono"><?= e($totalRows > 0 ? ($offset + 1) : 0) ?>–<?= e(min($offset + $perPage, $totalRows)) ?></strong> of <strong class="mono"><?= e($totalRows) ?></strong> events
+        </div>
     </div>
 
-    <div class="table-wrap table-wrap--sticky-first">
-        <table class="data-table data-table--responsive data-table--sticky">
+    <div class="table-wrap table-wrap--sticky-first sec-table-wrap">
+        <table class="data-table data-table--responsive data-table--sticky sec-audit-table">
             <thead>
                 <tr>
-                    <th scope="col" style="width:76px;">ID</th>
+                    <th scope="col" style="width:74px;">ID</th>
                     <th scope="col" style="width:185px;">Timestamp</th>
                     <th scope="col">Actor</th>
                     <th scope="col">Action Type</th>
@@ -557,67 +594,85 @@ include APP_ROOT . '/includes/header.php';
                     $rowClass = $log['severity'] === 'CRITICAL' ? 'row-critical' : ($log['severity'] === 'WARNING' ? 'row-warning' : '');
                     $desc = (string) $log['description'];
                     $isLong = mb_strlen($desc) > 110;
+                    $actType = (string) $log['action_type'];
+                    $actionTone = 'sec-action-chip--neutral';
+                    if (in_array($actType, ['INTEGRITY_TAMPER_DETECTED', 'ACCOUNT_LOCKED', 'UNAUTHORIZED_ACCESS_ATTEMPT', 'UNAUTHORIZED_DOWNLOAD_ATTEMPT'], true)) {
+                        $actionTone = 'sec-action-chip--danger';
+                    } elseif (in_array($actType, ['LOGIN_FAILED', 'PASSWORD_RESET_REQUESTED'], true)) {
+                        $actionTone = 'sec-action-chip--warning';
+                    } elseif (in_array($actType, ['LOGIN_SUCCESS', 'INTEGRITY_VERIFIED', 'ACCOUNT_UNLOCKED'], true)) {
+                        $actionTone = 'sec-action-chip--success';
+                    }
                     ?>
                     <tr class="<?= e($rowClass) ?>">
-                        <td data-label="ID" class="ts-mono text-xs">#<?= e($lid) ?></td>
-                        <td data-label="Timestamp"><?= format_timestamp_html($log['created_at']) ?></td>
+                        <td data-label="ID"><span class="sec-id-pill">#<?= e($lid) ?></span></td>
+                        <td data-label="Timestamp" class="sec-ts-cell"><?= format_timestamp_html($log['created_at']) ?></td>
                         <td data-label="Actor">
-                            <div class="btn-row" style="gap:6px;flex-wrap:nowrap;">
+                            <div class="sec-actor-cell">
                                 <?= render_user_avatar([
                                     'user_id'           => $log['actor_uid'] ?? 0,
                                     'full_name'         => $log['actor_full_name'] ?: ($log['username_snapshot'] ?: 'Anonymous'),
                                     'avatar_path'       => $log['actor_avatar_path'] ?? null,
                                     'avatar_updated_at' => $log['actor_avatar_updated_at'] ?? null,
                                 ], 'avatar-xs') ?>
-                                <span class="mono text-xs"><?= e($log['username_snapshot'] ?: 'anonymous') ?></span>
+                                <div class="sec-actor-meta">
+                                    <span class="sec-actor-name"><?= e($log['username_snapshot'] ?: 'anonymous') ?></span>
+                                    <?php if (!empty($log['actor_full_name'])): ?>
+                                        <span class="sec-actor-sub"><?= e($log['actor_full_name']) ?></span>
+                                    <?php endif; ?>
+                                </div>
                             </div>
                         </td>
-                        <td data-label="Action Type" class="mono text-xs"><?= e($log['action_type']) ?></td>
+                        <td data-label="Action Type">
+                            <span class="sec-action-chip <?= e($actionTone) ?>"><?= e($actType) ?></span>
+                        </td>
                         <td data-label="Document">
                             <?php if ($log['document_code']): ?>
-                                <a href="<?= e(app_url('documents/view.php?id=' . $log['target_document_id'])) ?>" class="doc-code-nowrap text-xs">
+                                <a href="<?= e(app_url('documents/view.php?id=' . $log['target_document_id'])) ?>" class="sec-doc-pill doc-code-nowrap">
                                     <?= e($log['document_code']) ?>
                                 </a>
                             <?php else: ?>
-                                <span class="text-muted">—</span>
+                                <span class="text-muted">&mdash;</span>
                             <?php endif; ?>
                         </td>
                         <td data-label="Severity"><?= render_badge('severity', (string) $log['severity']) ?></td>
-                        <td data-label="IP Address" class="ts-mono text-xs"><?= e($log['ip_address']) ?></td>
-                        <td data-label="Description" class="text-sm">
+                        <td data-label="IP Address"><span class="sec-ip-chip"><?= e($log['ip_address']) ?></span></td>
+                        <td data-label="Description" class="sec-desc-cell">
                             <?php if ($isLong): ?>
                                 <details>
-                                    <summary style="cursor:pointer;"><?= e(mb_substr($desc, 0, 105)) ?>&hellip;</summary>
+                                    <summary class="sec-desc-summary"><?= e(mb_substr($desc, 0, 105)) ?>&hellip;</summary>
                                     <div class="mt-1"><?= e($desc) ?></div>
                                 </details>
                             <?php else: ?>
-                                <?= e($desc) ?>
+                                <span class="sec-desc-text"><?= e($desc) ?></span>
                             <?php endif; ?>
 
-                            <div class="btn-row mt-1">
-                                <?php if ($ack !== null): ?>
-                                    <?= render_badge('status', 'Active', $ack['status'] . ($ack['assigned_to_name'] ? ' → ' . $ack['assigned_to_name'] : '')) ?>
-                                <?php elseif ($needsReview): ?>
-                                    <?= render_badge('status', 'Quarantined', 'Needs review') ?>
-                                    <form method="post" action="<?= e(app_url('admin/audit_logs.php')) ?>" class="inline-form">
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="post_action" value="acknowledge_event">
-                                        <input type="hidden" name="log_id" value="<?= e($lid) ?>">
-                                        <button type="submit" class="btn btn-secondary btn-sm">Acknowledge</button>
-                                    </form>
-                                    <form method="post" action="<?= e(app_url('admin/audit_logs.php')) ?>" class="inline-form btn-row" style="gap:4px;">
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="post_action" value="assign_event">
-                                        <input type="hidden" name="log_id" value="<?= e($lid) ?>">
-                                        <select name="assigned_to" class="form-select form-select-sm" aria-label="Assign event #<?= e($lid) ?>">
-                                            <?php foreach ($usersList as $u): ?>
-                                                <option value="<?= e($u['user_id']) ?>"><?= e($u['username']) ?></option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                        <button type="submit" class="btn btn-secondary btn-sm">Assign</button>
-                                    </form>
-                                <?php endif; ?>
-                            </div>
+                            <?php if ($ack !== null || $needsReview): ?>
+                                <div class="sec-review-actions">
+                                    <?php if ($ack !== null): ?>
+                                        <?= render_badge('status', 'Active', $ack['status'] . ($ack['assigned_to_name'] ? ' → ' . $ack['assigned_to_name'] : '')) ?>
+                                    <?php elseif ($needsReview): ?>
+                                        <?= render_badge('status', 'Quarantined', 'Needs review') ?>
+                                        <form method="post" action="<?= e(app_url('admin/audit_logs.php')) ?>" class="inline-form">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="post_action" value="acknowledge_event">
+                                            <input type="hidden" name="log_id" value="<?= e($lid) ?>">
+                                            <button type="submit" class="btn btn-secondary btn-sm">Acknowledge</button>
+                                        </form>
+                                        <form method="post" action="<?= e(app_url('admin/audit_logs.php')) ?>" class="inline-form btn-row" style="gap:4px;">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="post_action" value="assign_event">
+                                            <input type="hidden" name="log_id" value="<?= e($lid) ?>">
+                                            <select name="assigned_to" class="form-select form-select-sm" aria-label="Assign event #<?= e($lid) ?>">
+                                                <?php foreach ($usersList as $u): ?>
+                                                    <option value="<?= e($u['user_id']) ?>"><?= e($u['username']) ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                            <button type="submit" class="btn btn-secondary btn-sm">Assign</button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>

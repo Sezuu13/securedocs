@@ -136,46 +136,110 @@
      * Note: Server-side validation (finfo_file + magic bytes) always runs authoritatively.
      */
     function initFileUploadValidation() {
+        const BLOCKED_EMBEDDED_EXTENSIONS = [
+            'php', 'phtml', 'php3', 'php4', 'php5', 'php7', 'phar',
+            'exe', 'dll', 'bat', 'cmd', 'com', 'msi', 'scr', 'pif',
+            'sh', 'bash', 'zsh', 'ps1', 'psm1', 'vbs', 'vbe', 'js',
+            'jse', 'wsf', 'wsh', 'hta', 'cpl', 'jar', 'jsp', 'asp',
+            'aspx', 'cgi', 'pl', 'py', 'rb', 'html', 'htm', 'svg',
+        ];
+
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return `${bytes} B`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+            return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        }
+
         document.querySelectorAll('input[type="file"][data-validate-upload]').forEach((input) => {
             const dropzone = input.closest('[data-dropzone]');
+            const form = input.closest('form');
+            const promptEl = dropzone ? dropzone.querySelector('[data-dropzone-prompt]') : null;
+            const fileCard = dropzone ? dropzone.querySelector('[data-file-card]') : null;
             const nameDisplay = dropzone ? dropzone.querySelector('[data-file-name]') : null;
-            const errorDisplay = dropzone ? dropzone.querySelector('[data-file-error]') : null;
+            const metaDisplay = dropzone ? dropzone.querySelector('[data-file-meta]') : null;
+            const removeBtn = dropzone ? dropzone.querySelector('[data-file-remove]') : null;
+            const errorDisplay = (dropzone && dropzone.parentElement
+                ? dropzone.parentElement.querySelector('[data-file-error]')
+                : null) || (dropzone ? dropzone.querySelector('[data-file-error]') : null);
+            const progressEl = form ? form.querySelector('[data-upload-progress]') : null;
+            const submitBtn = form ? form.querySelector('[data-submit-btn]') : null;
+            const submitLabel = form ? form.querySelector('[data-submit-label]') : null;
 
             const rawAllowed = (input.getAttribute('data-allowed-extensions') || '').trim();
             const allowedExts = rawAllowed
                 ? rawAllowed.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
                 : DEFAULT_ALLOWED_EXTENSIONS;
 
-            function validateSelectedFile(file) {
-                if (errorDisplay) errorDisplay.textContent = '';
-                if (nameDisplay) nameDisplay.textContent = '';
-                input.classList.remove('is-invalid');
+            function setFileError(msg) {
+                if (errorDisplay) errorDisplay.textContent = msg || '';
+                input.classList.toggle('is-invalid', Boolean(msg));
+                if (dropzone) dropzone.classList.toggle('is-invalid', Boolean(msg));
+            }
 
-                if (!file) return true;
+            function clearFileSelection(refocusDropzone) {
+                input.value = '';
+                setFileError('');
+                if (nameDisplay) nameDisplay.textContent = '';
+                if (metaDisplay) metaDisplay.textContent = '';
+                if (fileCard) fileCard.classList.add('is-hidden');
+                if (promptEl) promptEl.classList.remove('is-hidden');
+                if (refocusDropzone && dropzone) dropzone.focus();
+            }
+
+            function showFileCard(file, ext) {
+                const typeLabel = file.type ? `${ext.toUpperCase()} · ${file.type}` : `${ext.toUpperCase()} file`;
+                if (fileCard && promptEl) {
+                    if (nameDisplay) nameDisplay.textContent = file.name;
+                    if (metaDisplay) metaDisplay.textContent = `${typeLabel} · ${formatFileSize(file.size)}`;
+                    promptEl.classList.add('is-hidden');
+                    fileCard.classList.remove('is-hidden');
+                } else if (nameDisplay) {
+                    nameDisplay.textContent = `Selected: ${file.name} (${formatFileSize(file.size)})`;
+                }
+            }
+
+            function validateSelectedFile(file) {
+                setFileError('');
+                if (nameDisplay) nameDisplay.textContent = '';
+                if (metaDisplay) metaDisplay.textContent = '';
+
+                if (!file) {
+                    if (fileCard) fileCard.classList.add('is-hidden');
+                    if (promptEl) promptEl.classList.remove('is-hidden');
+                    return true;
+                }
 
                 const parts = file.name.toLowerCase().split('.');
                 const ext = parts.length > 1 ? parts[parts.length - 1] : '';
+                const embeddedBad = parts.length > 2
+                    ? parts.slice(0, -1).find((seg) => seg && BLOCKED_EMBEDDED_EXTENSIONS.includes(seg))
+                    : null;
+
+                if (embeddedBad) {
+                    showFileCard(file, ext || 'file');
+                    setFileError(`Filename contains a prohibited embedded extension (.${embeddedBad}). Double-extension files are blocked.`);
+                    return false;
+                }
+
                 if (!allowedExts.includes(ext)) {
-                    if (errorDisplay) {
-                        errorDisplay.textContent = `Unsupported extension (.${ext || 'none'}). Allowed: documents, spreadsheets/CSV, presentations, text/JSON, images, and safe archives.`;
-                    }
-                    input.classList.add('is-invalid');
+                    showFileCard(file, ext || 'unknown');
+                    setFileError(`Unsupported file type (.${ext || 'none'}). Please choose an allowed document, spreadsheet, presentation, text, image, or archive format.`);
+                    return false;
+                }
+
+                if (file.size === 0) {
+                    showFileCard(file, ext);
+                    setFileError('Selected file is empty (0 bytes). Please choose a non-empty file.');
                     return false;
                 }
 
                 if (file.size > MAX_FILE_BYTES) {
-                    const mb = (file.size / (1024 * 1024)).toFixed(2);
-                    if (errorDisplay) {
-                        errorDisplay.textContent = `File is ${mb} MB, exceeding the 10 MB maximum upload limit.`;
-                    }
-                    input.classList.add('is-invalid');
+                    showFileCard(file, ext);
+                    setFileError(`File is ${formatFileSize(file.size)}, exceeding the 10 MB maximum upload limit.`);
                     return false;
                 }
 
-                if (nameDisplay) {
-                    const kb = (file.size / 1024).toFixed(1);
-                    nameDisplay.textContent = `Selected: ${file.name} (${kb} KB)`;
-                }
+                showFileCard(file, ext);
                 return true;
             }
 
@@ -183,42 +247,185 @@
                 validateSelectedFile(input.files && input.files[0]);
             });
 
-            if (dropzone) {
-                ['dragenter', 'dragover'].forEach((evt) => {
-                    dropzone.addEventListener(evt, (e) => {
-                        e.preventDefault();
-                        dropzone.classList.add('is-dragover');
-                    });
+            if (removeBtn) {
+                removeBtn.addEventListener('click', (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    clearFileSelection(true);
                 });
-                ['dragleave', 'drop'].forEach((evt) => {
-                    dropzone.addEventListener(evt, (e) => {
-                        e.preventDefault();
+            }
+
+            if (dropzone) {
+                dropzone.addEventListener('click', (ev) => {
+                    if (ev.target === input) return;
+                    if (removeBtn && (ev.target === removeBtn || removeBtn.contains(ev.target))) return;
+                    input.click();
+                });
+
+                dropzone.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') {
+                        if (removeBtn && (ev.target === removeBtn || removeBtn.contains(ev.target))) return;
+                        ev.preventDefault();
+                        input.click();
+                    }
+                });
+
+                let dragDepth = 0;
+                dropzone.addEventListener('dragenter', (e) => {
+                    e.preventDefault();
+                    dragDepth += 1;
+                    dropzone.classList.add('is-dragover');
+                });
+                dropzone.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    dropzone.classList.add('is-dragover');
+                });
+                dropzone.addEventListener('dragleave', (e) => {
+                    e.preventDefault();
+                    dragDepth = Math.max(0, dragDepth - 1);
+                    if (dragDepth === 0) {
                         dropzone.classList.remove('is-dragover');
-                    });
+                    }
                 });
                 dropzone.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    dragDepth = 0;
+                    dropzone.classList.remove('is-dragover');
                     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                        input.files = e.dataTransfer.files;
+                        try {
+                            input.files = e.dataTransfer.files;
+                        } catch (err) {
+                            // Some browsers disallow assigning DataTransfer.files directly
+                        }
                         validateSelectedFile(e.dataTransfer.files[0]);
                     }
                 });
             }
 
-            const form = input.closest('form');
             if (form) {
                 form.addEventListener('submit', (ev) => {
                     const file = input.files && input.files[0];
                     if (input.hasAttribute('required') && !file) {
                         ev.preventDefault();
-                        if (errorDisplay) errorDisplay.textContent = 'Please select a document file to upload.';
+                        setFileError('Please select a document file to upload.');
+                        if (dropzone) dropzone.focus();
                         return;
                     }
                     if (file && !validateSelectedFile(file)) {
                         ev.preventDefault();
+                        if (dropzone) dropzone.focus();
+                        return;
+                    }
+
+                    // Show progress & prevent duplicate submissions when form is valid
+                    if (!ev.defaultPrevented) {
+                        if (progressEl) progressEl.classList.remove('is-hidden');
+                        if (submitBtn) {
+                            submitBtn.disabled = true;
+                            submitBtn.setAttribute('aria-busy', 'true');
+                        }
+                        if (submitLabel) {
+                            submitLabel.textContent = 'Uploading & Verifying...';
+                        }
                     }
                 });
             }
         });
+    }
+
+    /**
+     * Upload form enhancements: live character counters, inline error clearing,
+     * and active classification tier highlighting.
+     */
+    function initUploadFormEnhancements() {
+        const uploadForm = document.querySelector('form[data-upload-form]');
+        if (!uploadForm) return;
+
+        // Live character counters
+        uploadForm.querySelectorAll('[data-char-counter-for]').forEach((counter) => {
+            const targetId = counter.getAttribute('data-char-counter-for');
+            const field = targetId ? document.getElementById(targetId) : null;
+            const max = parseInt(counter.getAttribute('data-max') || '0', 10);
+            if (!field || !max) return;
+
+            function updateCounter() {
+                const len = field.value.length;
+                const formattedLen = max >= 1000 ? len.toLocaleString() : String(len);
+                const formattedMax = max >= 1000 ? max.toLocaleString() : String(max);
+                counter.textContent = `${formattedLen} / ${formattedMax}`;
+                counter.classList.toggle('is-warning', len >= Math.floor(max * 0.9) && len <= max);
+                counter.classList.toggle('is-over', len > max);
+            }
+
+            field.addEventListener('input', updateCounter);
+            updateCounter();
+        });
+
+        // Clear inline field error on user input/change
+        uploadForm.querySelectorAll('[data-field-error]').forEach((errEl) => {
+            const fieldName = errEl.getAttribute('data-field-error');
+            const field = fieldName ? uploadForm.querySelector(`[name="${fieldName}"]`) : null;
+            if (!field) return;
+
+            const evtName = field.tagName === 'SELECT' ? 'change' : 'input';
+            field.addEventListener(evtName, () => {
+                if (errEl.textContent) {
+                    errEl.textContent = '';
+                    field.classList.remove('is-invalid');
+                    field.setAttribute('aria-invalid', 'false');
+                }
+            });
+        });
+
+        // Client-side convenience check for Title & Description before submit
+        uploadForm.addEventListener('submit', (ev) => {
+            const titleEl = uploadForm.querySelector('#title');
+            const descEl = uploadForm.querySelector('#description');
+            const titleErr = uploadForm.querySelector('[data-field-error="title"]');
+            const descErr = uploadForm.querySelector('[data-field-error="description"]');
+            let firstInvalid = null;
+
+            if (titleEl) {
+                const t = titleEl.value.trim();
+                if (t.length < 3 || t.length > 180) {
+                    if (titleErr) titleErr.textContent = 'Document title must be between 3 and 180 characters.';
+                    titleEl.classList.add('is-invalid');
+                    titleEl.setAttribute('aria-invalid', 'true');
+                    firstInvalid = firstInvalid || titleEl;
+                }
+            }
+
+            if (descEl) {
+                const d = descEl.value.trim();
+                if (d.length === 0 || d.length > 3000) {
+                    if (descErr) descErr.textContent = 'Please provide a document description (max 3,000 characters).';
+                    descEl.classList.add('is-invalid');
+                    descEl.setAttribute('aria-invalid', 'true');
+                    firstInvalid = firstInvalid || descEl;
+                }
+            }
+
+            if (firstInvalid) {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                firstInvalid.focus();
+            }
+        }, true);
+
+        // Highlight active classification in the 4-Tier Classification Guide
+        const classSelect = document.getElementById('classification');
+        const guide = document.querySelector('[data-classification-guide]');
+        if (classSelect && guide) {
+            function syncClassificationGuide() {
+                const val = classSelect.value;
+                guide.querySelectorAll('[data-classification-tier]').forEach((item) => {
+                    item.classList.toggle('is-active', item.getAttribute('data-classification-tier') === val);
+                });
+            }
+
+            classSelect.addEventListener('change', syncClassificationGuide);
+            syncClassificationGuide();
+        }
     }
 
     /**
@@ -956,6 +1163,263 @@
         });
     }
 
+    /**
+     * Keyboard-accessible row "More" action dropdown menus.
+     */
+    function initActionMenus() {
+        const wraps = Array.from(document.querySelectorAll('[data-action-menu-wrap]'));
+        if (wraps.length === 0) return;
+
+        function closeAll(exceptWrap) {
+            wraps.forEach((wrap) => {
+                if (wrap === exceptWrap) return;
+                const trigger = wrap.querySelector('[data-action-menu-trigger]');
+                const menu = wrap.querySelector('[data-action-menu]');
+                if (menu) {
+                    menu.classList.add('is-hidden');
+                    menu.classList.remove('is-dropup');
+                }
+                if (trigger) trigger.setAttribute('aria-expanded', 'false');
+            });
+        }
+
+        function openMenu(wrap, focusTarget) {
+            const trigger = wrap.querySelector('[data-action-menu-trigger]');
+            const menu = wrap.querySelector('[data-action-menu]');
+            if (!trigger || !menu) return;
+
+            closeAll(wrap);
+            menu.classList.remove('is-hidden', 'is-dropup');
+            trigger.setAttribute('aria-expanded', 'true');
+
+            // Flip upward if dropdown overflows the bottom of viewport or table scroll container
+            const rect = menu.getBoundingClientRect();
+            const tableWrap = wrap.closest('.users-table-wrap');
+            const maxBottom = tableWrap
+                ? Math.min(window.innerHeight, tableWrap.getBoundingClientRect().bottom)
+                : window.innerHeight;
+            if (rect.bottom > maxBottom - 8) {
+                menu.classList.add('is-dropup');
+            }
+
+            const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+            if (items.length > 0) {
+                if (focusTarget === 'last') {
+                    items[items.length - 1].focus();
+                } else if (focusTarget === 'first') {
+                    items[0].focus();
+                }
+            }
+        }
+
+        function closeMenu(wrap, returnFocus) {
+            const trigger = wrap.querySelector('[data-action-menu-trigger]');
+            const menu = wrap.querySelector('[data-action-menu]');
+            if (menu) {
+                menu.classList.add('is-hidden');
+                menu.classList.remove('is-dropup');
+            }
+            if (trigger) {
+                trigger.setAttribute('aria-expanded', 'false');
+                if (returnFocus) trigger.focus();
+            }
+        }
+
+        wraps.forEach((wrap) => {
+            const trigger = wrap.querySelector('[data-action-menu-trigger]');
+            const menu = wrap.querySelector('[data-action-menu]');
+            if (!trigger || !menu) return;
+
+            trigger.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                const isOpen = !menu.classList.contains('is-hidden');
+                if (isOpen) {
+                    closeMenu(wrap, false);
+                } else {
+                    openMenu(wrap, 'first');
+                }
+            });
+
+            trigger.addEventListener('keydown', (ev) => {
+                if (ev.key === 'ArrowDown' || ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault();
+                    openMenu(wrap, 'first');
+                } else if (ev.key === 'ArrowUp') {
+                    ev.preventDefault();
+                    openMenu(wrap, 'last');
+                } else if (ev.key === 'Escape') {
+                    closeMenu(wrap, false);
+                }
+            });
+
+            menu.addEventListener('keydown', (ev) => {
+                const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+                if (items.length === 0) return;
+                const idx = items.indexOf(document.activeElement);
+
+                if (ev.key === 'ArrowDown') {
+                    ev.preventDefault();
+                    items[(idx + 1) % items.length].focus();
+                } else if (ev.key === 'ArrowUp') {
+                    ev.preventDefault();
+                    items[(idx - 1 + items.length) % items.length].focus();
+                } else if (ev.key === 'Home') {
+                    ev.preventDefault();
+                    items[0].focus();
+                } else if (ev.key === 'End') {
+                    ev.preventDefault();
+                    items[items.length - 1].focus();
+                } else if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    closeMenu(wrap, true);
+                } else if (ev.key === 'Tab') {
+                    closeMenu(wrap, false);
+                }
+            });
+        });
+
+        document.addEventListener('click', (ev) => {
+            const target = ev.target;
+            if (!wraps.some((wrap) => wrap.contains(target))) {
+                closeAll(null);
+            }
+        });
+    }
+
+    /**
+     * Edit User modal with live User Profile summary and keyboard/backdrop close.
+     */
+    function initEditUserModal() {
+        const modal = document.getElementById('editUserModal');
+        if (!modal) return;
+
+        const triggers = Array.from(document.querySelectorAll('[data-edit-user-trigger]'));
+        const closeBtns = Array.from(modal.querySelectorAll('[data-close-edit-modal]'));
+        const usernameLabel = document.getElementById('editModalUsernameLabel');
+        const avatarHost = document.getElementById('editModalAvatar');
+        const profileName = document.getElementById('editModalProfileName');
+        const profileSub = document.getElementById('editModalProfileSub');
+        const profileBadges = document.getElementById('editModalProfileBadges');
+        const lastLoginEl = document.getElementById('editModalLastLogin');
+        const lastIpEl = document.getElementById('editModalLastIp');
+        const pwAgeEl = document.getElementById('editModalPwAge');
+
+        const editUserId = document.getElementById('edit_user_id');
+        const resetUserId = document.getElementById('reset_pw_user_id');
+        const fullNameInput = document.getElementById('edit_full_name');
+        const emailInput = document.getElementById('edit_email');
+        const roleSelect = document.getElementById('edit_role');
+        const deptSelect = document.getElementById('edit_dept');
+        const reasonInput = document.getElementById('dept_change_reason');
+        const tempPwInput = document.getElementById('temp_password');
+
+        let lastTrigger = null;
+
+        function makeBadge(className, text) {
+            const span = document.createElement('span');
+            span.className = 'badge ' + className;
+            span.textContent = text;
+            return span;
+        }
+
+        function populateFromTrigger(btn) {
+            const d = btn.dataset;
+            if (usernameLabel) usernameLabel.textContent = d.userUsername || '';
+            if (profileName) profileName.textContent = d.userFullname || '';
+            if (profileSub) {
+                profileSub.textContent = `${d.userUsername || ''} · ${d.userEmpcode || ''} · ${d.userEmail || ''}`;
+            }
+
+            if (avatarHost) {
+                avatarHost.innerHTML = '';
+                const wrap = document.createElement('span');
+                if (d.userAvatarUrl) {
+                    wrap.className = 'avatar-circle avatar-md';
+                    const img = document.createElement('img');
+                    img.src = d.userAvatarUrl;
+                    img.alt = d.userFullname || 'User';
+                    img.className = 'avatar-img';
+                    wrap.appendChild(img);
+                } else {
+                    const palette = d.userPalette || '0';
+                    wrap.className = `avatar-circle avatar-md avatar-tone-${palette}`;
+                    wrap.setAttribute('aria-hidden', 'true');
+                    wrap.textContent = d.userInitials || 'SD';
+                }
+                avatarHost.appendChild(wrap);
+            }
+
+            if (profileBadges) {
+                profileBadges.innerHTML = '';
+                const st = d.userStatus || 'Active';
+                const statusClass = st === 'Active'
+                    ? 'badge--status badge-public'
+                    : (st === 'Locked' ? 'badge--status badge-compromised' : 'badge--status badge-neutral');
+                profileBadges.appendChild(makeBadge(statusClass, st));
+                profileBadges.appendChild(makeBadge('badge--role badge-role', d.userRole || ''));
+                profileBadges.appendChild(makeBadge('badge--dept badge-dept--soft', d.userDeptCode || ''));
+                const mfaOn = d.userMfa === '1';
+                profileBadges.appendChild(makeBadge(
+                    mfaOn ? 'badge--status badge-public' : 'badge--status badge-mfa-off',
+                    mfaOn ? (d.userMfaLabel || 'MFA') : 'MFA Off'
+                ));
+            }
+
+            if (lastLoginEl) lastLoginEl.textContent = d.userLastLogin || 'Never';
+            if (lastIpEl) lastIpEl.textContent = `IP: ${d.userLastIp || '—'}`;
+            if (pwAgeEl) pwAgeEl.textContent = d.userPwAge || 'Never';
+
+            if (editUserId) editUserId.value = d.userId || '';
+            if (resetUserId) resetUserId.value = d.userId || '';
+            if (fullNameInput) fullNameInput.value = d.userFullname || '';
+            if (emailInput) emailInput.value = d.userEmail || '';
+            if (roleSelect) roleSelect.value = d.userRole || '';
+            if (deptSelect) deptSelect.value = d.userDeptId || '';
+            if (reasonInput) reasonInput.value = '';
+            if (tempPwInput) tempPwInput.value = '';
+        }
+
+        function openModal(btn) {
+            lastTrigger = btn;
+            populateFromTrigger(btn);
+            modal.classList.remove('is-hidden');
+            if (fullNameInput) fullNameInput.focus();
+        }
+
+        function closeModal() {
+            modal.classList.add('is-hidden');
+            if (window.location.search.includes('edit=')) {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('edit');
+                window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
+            }
+            if (lastTrigger && typeof lastTrigger.focus === 'function') {
+                lastTrigger.focus();
+            }
+        }
+
+        triggers.forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                openModal(btn);
+            });
+        });
+
+        closeBtns.forEach((btn) => {
+            btn.addEventListener('click', closeModal);
+        });
+
+        modal.addEventListener('click', (ev) => {
+            if (ev.target === modal) closeModal();
+        });
+
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape' && !modal.classList.contains('is-hidden')) {
+                closeModal();
+            }
+        });
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         initThemeToggle();
         initUserMenu();
@@ -965,6 +1429,7 @@
         initPrintButtons();
         initCopyButtons();
         initFileUploadValidation();
+        initUploadFormEnhancements();
         initPasswordStrength();
         initPasswordHelpers();
         initDataBars();
@@ -976,5 +1441,7 @@
         initBatchIntegrityProgress();
         initUserManagementHelpers();
         initAvatarUploader();
+        initActionMenus();
+        initEditUserModal();
     });
 })();

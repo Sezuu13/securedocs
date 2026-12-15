@@ -161,16 +161,12 @@ if ($user !== null && !empty($user['theme_preference']) && in_array($user['theme
                     <span class="theme-icon-sun"><?= svg_icon('sun', 'icon-xs') ?></span>
                     <span class="theme-icon-moon"><?= svg_icon('moon', 'icon-xs') ?></span>
                 </button>
-                <div class="header-pill header-pill--scope" title="Current department scope">
-                    <span class="header-pill-label">Department</span>
-                    <strong class="header-pill-value"><?= e($user['role'] === 'System Administrator' || $user['role'] === 'Auditor' ? 'ALL' : $user['department_code']) ?></strong>
-                </div>
-                <?php if ($user['role'] !== 'Auditor'): ?>
+                <?php if ($user['role'] !== 'Auditor' && $activeNav !== 'upload'): ?>
                 <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn-header-cta">
                     <?= svg_icon('upload', 'icon-xs') ?>
                     <span>Upload Doc</span>
                 </a>
-                <?php else: ?>
+                <?php elseif ($user['role'] === 'Auditor'): ?>
                 <a href="<?= e(app_url('admin/reports.php')) ?>" class="btn-header-cta">
                     <?= svg_icon('download', 'icon-xs') ?>
                     <span>Audit Reports</span>

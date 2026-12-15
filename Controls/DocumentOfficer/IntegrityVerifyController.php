@@ -258,37 +258,56 @@ $pctUnverified = max(0, 100 - $pctVerified - $pctCompromised);
 include APP_ROOT . '/includes/header.php';
 ?>
 
-<!-- Integrity Summary Strip -->
-<section class="summary-strip" aria-label="Integrity Summary">
-    <div>
-        <div class="summary-metric-label">Total Documents</div>
-        <div class="summary-metric-value mono"><?= e($summaryTotal) ?></div>
+<!-- Integrity KPI Summary Grid -->
+<section class="integrity-kpi-grid" aria-label="Integrity Summary">
+    <div class="integrity-kpi-card integrity-kpi-card--brand">
+        <div class="integrity-kpi-top">
+            <span class="integrity-kpi-label">Total Documents</span>
+            <span class="integrity-kpi-icon" aria-hidden="true"><?= svg_icon('file', 'icon-xs') ?></span>
+        </div>
+        <div class="integrity-kpi-value mono"><?= e($summaryTotal) ?></div>
     </div>
-    <div>
-        <div class="summary-metric-label">Verified</div>
-        <div class="summary-metric-value mono text-success"><?= e($summaryVerified) ?></div>
+
+    <div class="integrity-kpi-card integrity-kpi-card--success">
+        <div class="integrity-kpi-top">
+            <span class="integrity-kpi-label">Verified</span>
+            <span class="integrity-kpi-icon" aria-hidden="true"><?= svg_icon('check', 'icon-xs') ?></span>
+        </div>
+        <div class="integrity-kpi-value mono text-success"><?= e($summaryVerified) ?></div>
     </div>
-    <div>
-        <div class="summary-metric-label">Compromised</div>
-        <div class="summary-metric-value mono">
+
+    <div class="integrity-kpi-card integrity-kpi-card--danger">
+        <div class="integrity-kpi-top">
+            <span class="integrity-kpi-label">Compromised</span>
+            <span class="integrity-kpi-icon" aria-hidden="true"><?= svg_icon('alert', 'icon-xs') ?></span>
+        </div>
+        <div class="integrity-kpi-value mono">
             <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>"
                class="summary-metric-link"
                title="Filter table to compromised documents">
                 <?= e($summaryCompromised) ?>
                 <?php if ($summaryCompromised > 0): ?>
-                    <span class="text-xs">(Filter)</span>
+                    <span class="integrity-kpi-filter-tag">Filter</span>
                 <?php endif; ?>
             </a>
         </div>
     </div>
-    <div>
-        <div class="summary-metric-label">Never Checked</div>
-        <div class="summary-metric-value mono text-muted"><?= e($summaryUnverified) ?></div>
+
+    <div class="integrity-kpi-card integrity-kpi-card--neutral">
+        <div class="integrity-kpi-top">
+            <span class="integrity-kpi-label">Never Checked</span>
+            <span class="integrity-kpi-icon" aria-hidden="true"><?= svg_icon('clock', 'icon-xs') ?></span>
+        </div>
+        <div class="integrity-kpi-value mono text-muted"><?= e($summaryUnverified) ?></div>
     </div>
-    <div>
-        <div class="summary-metric-label">Last Full Run</div>
-        <div class="ts-mono text-xs"><?= e($lastFullRunAt) ?></div>
-        <div class="stacked-bar mt-1" aria-label="Integrity distribution bar">
+
+    <div class="integrity-kpi-card integrity-kpi-card--run">
+        <div class="integrity-kpi-top">
+            <span class="integrity-kpi-label">Last Full Run</span>
+            <span class="integrity-kpi-icon" aria-hidden="true"><?= svg_icon('shield', 'icon-xs') ?></span>
+        </div>
+        <div class="integrity-kpi-run-ts ts-mono"><?= e($lastFullRunAt) ?></div>
+        <div class="stacked-bar mt-2" aria-label="Integrity distribution bar">
             <span class="stacked-bar-seg--verified" data-bar-width="<?= e($pctVerified) ?>"></span>
             <span class="stacked-bar-seg--compromised" data-bar-width="<?= e($pctCompromised) ?>"></span>
             <span class="stacked-bar-seg--unverified" data-bar-width="<?= e($pctUnverified) ?>"></span>
@@ -297,7 +316,7 @@ include APP_ROOT . '/includes/header.php';
 </section>
 
 <?php if (!empty($results)): ?>
-<section class="card <?= $failedCount > 0 ? 'card-danger-top' : '' ?>">
+<section class="card <?= $failedCount > 0 ? 'card-danger-top' : 'card-brand-top' ?>">
     <div class="card-header">
         <div>
             <h2 class="card-title">Live Verification Results</h2>
@@ -346,7 +365,7 @@ include APP_ROOT . '/includes/header.php';
 </section>
 <?php endif; ?>
 
-<section class="card">
+<section class="card card-brand-top">
     <div class="card-header">
         <div>
             <h2 class="card-title">Repository Integrity Console</h2>
@@ -359,30 +378,45 @@ include APP_ROOT . '/includes/header.php';
         <?php endif; ?>
     </div>
 
-    <div class="filter-pills">
-        <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="pill-link <?= $statusFilter === '' ? 'is-active' : '' ?>">All Visible</a>
-        <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>" class="pill-link <?= $statusFilter === 'Compromised' ? 'is-active' : '' ?>">Compromised Only</a>
-        <a href="<?= e(app_url('documents/verify_integrity.php?status=Verified')) ?>" class="pill-link <?= $statusFilter === 'Verified' ? 'is-active' : '' ?>">Verified Only</a>
-        <a href="<?= e(app_url('documents/verify_integrity.php?status=Unverified')) ?>" class="pill-link <?= $statusFilter === 'Unverified' ? 'is-active' : '' ?>">Never Checked</a>
-    </div>
-
     <form method="post" action="<?= e(app_url('documents/verify_integrity.php')) ?>" id="batchVerifyForm">
         <?= csrf_field() ?>
         <input type="hidden" name="mode" value="batch">
 
-        <div class="btn-row mb-3">
-            <button type="submit"
-                    class="btn btn-primary btn-sm"
-                    id="verifyActionBtn"
-                    data-selection-label
-                    data-empty-label="Verify all visible"
-                    data-selected-label="Verify {n} selected"
-                    data-verify-url="<?= e(app_url('documents/verify_integrity.php')) ?>">
-                <?= svg_icon('check', 'icon-xs') ?> Verify all visible
-            </button>
-            <div id="verifyProgressWrap" class="btn-row is-hidden" aria-live="polite">
-                <span id="verifyProgressText" class="text-xs mono">0 of 0</span>
-                <button type="button" class="btn btn-secondary btn-sm" id="verifyCancelBtn">Cancel</button>
+        <div class="integrity-toolbar">
+            <div class="filter-pills" role="navigation" aria-label="Filter documents by integrity status">
+                <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="pill-link <?= $statusFilter === '' ? 'is-active' : '' ?>">
+                    <span>All Visible</span>
+                    <span class="pill-count"><?= e($summaryTotal) ?></span>
+                </a>
+                <a href="<?= e(app_url('documents/verify_integrity.php?status=Compromised')) ?>" class="pill-link <?= $statusFilter === 'Compromised' ? 'is-active' : '' ?>">
+                    <span>Compromised Only</span>
+                    <span class="pill-count"><?= e($summaryCompromised) ?></span>
+                </a>
+                <a href="<?= e(app_url('documents/verify_integrity.php?status=Verified')) ?>" class="pill-link <?= $statusFilter === 'Verified' ? 'is-active' : '' ?>">
+                    <span>Verified Only</span>
+                    <span class="pill-count"><?= e($summaryVerified) ?></span>
+                </a>
+                <a href="<?= e(app_url('documents/verify_integrity.php?status=Unverified')) ?>" class="pill-link <?= $statusFilter === 'Unverified' ? 'is-active' : '' ?>">
+                    <span>Never Checked</span>
+                    <span class="pill-count"><?= e($summaryUnverified) ?></span>
+                </a>
+            </div>
+
+            <div class="integrity-toolbar-actions">
+                <div id="verifyProgressWrap" class="btn-row is-hidden" aria-live="polite">
+                    <span id="verifyProgressText" class="text-xs mono">0 of 0</span>
+                    <button type="button" class="btn btn-secondary btn-sm" id="verifyCancelBtn">Cancel</button>
+                </div>
+                <button type="submit"
+                        class="btn btn-primary btn-sm"
+                        id="verifyActionBtn"
+                        data-selection-label
+                        data-empty-label="Verify all visible"
+                        data-selected-label="Verify {n} selected"
+                        data-verify-url="<?= e(app_url('documents/verify_integrity.php')) ?>"
+                        <?= empty($verifiableDocs) ? 'disabled aria-disabled="true"' : '' ?>>
+                    <?= svg_icon('check', 'icon-xs') ?> Verify all visible
+                </button>
             </div>
         </div>
 
@@ -408,7 +442,23 @@ include APP_ROOT . '/includes/header.php';
                 </thead>
                 <tbody>
                 <?php if (empty($verifiableDocs)): ?>
-                    <tr><td colspan="<?= $isAdmin ? '10' : '9' ?>" class="empty-state">No documents available for verification.</td></tr>
+                    <tr>
+                        <td colspan="<?= $isAdmin ? '10' : '9' ?>" class="integrity-empty-cell">
+                            <div class="integrity-empty-state">
+                                <div class="integrity-empty-icon" aria-hidden="true">
+                                    <?= svg_icon('shield', 'icon-md') ?>
+                                </div>
+                                <div class="integrity-empty-title">No documents available for verification</div>
+                                <p class="integrity-empty-desc">
+                                    <?php if ($statusFilter !== '' || $focusDocId > 0): ?>
+                                        No authorized documents match the current filter. Try clearing the filter to view all documents.
+                                    <?php else: ?>
+                                        Documents you are authorized to verify will appear here once uploaded to the vault.
+                                    <?php endif; ?>
+                                </p>
+                            </div>
+                        </td>
+                    </tr>
                 <?php else: ?>
                     <?php foreach ($verifiableDocs as $doc): ?>
                         <?php

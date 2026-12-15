@@ -125,47 +125,82 @@ include APP_ROOT . '/includes/header.php';
         <div class="kpi-grid" aria-label="Key Security Indicators">
             <?php
             $kpiAccents = ['rose', 'blue', 'emerald', 'purple', 'amber', 'orange'];
+            $canUpload = ($currentUser['role'] !== 'Auditor');
             foreach ($kpis as $idx => $kpi):
                 $sev = (string) $kpi['severity'];
                 $prio = (string) $kpi['priority'];
                 $delta = $kpi['delta'];
                 $accent = $kpiAccents[$idx % count($kpiAccents)];
+                $isEmptyKpi = ($kpi['key'] === 'accessible_documents' && (int) $kpi['value'] === 0)
+                    || ($kpi['key'] === 'integrity_verified' && (string) $kpi['display'] === '0 / 0');
 
-                // Compute progress bar percentage cleanly from KPI display/severity
-                $progressPct = 100;
-                if (preg_match('/^(\d+)\s*\/\s*(\d+)$/', (string) $kpi['display'], $m)) {
-                    $num = (int) $m[1];
-                    $den = max(1, (int) $m[2]);
-                    $progressPct = (int) round(($num / $den) * 100);
-                } elseif ((int) $kpi['value'] === 0 && $sev === 'healthy') {
-                    $progressPct = 100;
-                } elseif ($sev === 'critical') {
-                    $progressPct = 85;
-                } elseif ($sev === 'warning') {
-                    $progressPct = 55;
+                if ($isEmptyKpi) {
+                    $sev = 'neutral';
+                    $statusLabel = 'No Data';
+                    $barWidth = 0;
                 } else {
-                    $progressPct = 72;
+                    $statusLabel = (string) $kpi['status_text'];
+                    if (isset($kpi['progress']) && is_numeric($kpi['progress'])) {
+                        $barWidth = max(0, min(100, (int) round((float) $kpi['progress'])));
+                    } elseif ($kpi['key'] === 'integrity_verified' && preg_match('/^(\d+)\s*\/\s*(\d+)$/', (string) $kpi['display'], $m) && (int) $m[2] > 0) {
+                        $barWidth = (int) round(((int) $m[1] / (int) $m[2]) * 100);
+                    } elseif ($sev === 'healthy' && (int) $kpi['value'] === 0) {
+                        $barWidth = 100;
+                    } else {
+                        $barWidth = min(100, max(28, (int) $kpi['value'] * 15));
+                    }
                 }
             ?>
+            <?php if ($isEmptyKpi): ?>
+            <div class="kpi-card kpi-card--neutral kpi-card--accent-<?= e($accent) ?> kpi-card--priority-<?= e($prio) ?>"
+                 aria-label="<?= e($kpi['label'] . ': No documents yet, ' . $statusLabel) ?>">
+                <div class="kpi-head">
+                    <span class="kpi-pill kpi-pill--<?= e($accent) ?>"><?= e($kpi['label']) ?></span>
+                    <span class="kpi-status-text kpi-status-text--neutral">
+                        <?= e($statusLabel) ?>
+                    </span>
+                </div>
+
+                <div class="kpi-body">
+                    <div class="kpi-value-wrap">
+                        <span class="kpi-value kpi-value--neutral">No documents yet</span>
+                        <?php if ($canUpload): ?>
+                            <a href="<?= e(app_url('documents/upload.php')) ?>" class="kpi-empty-action">
+                                <?= svg_icon('upload', 'icon-xs') ?>
+                                <span>Upload document</span>
+                            </a>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <div class="kpi-progress" aria-hidden="true">
+                    <div class="kpi-progress-bar kpi-progress-bar--<?= e($accent) ?>" data-bar-width="<?= e($barWidth) ?>"></div>
+                </div>
+
+                <div class="kpi-foot">
+                    <span class="kpi-delta kpi-delta--flat">0 in scope</span>
+                    <span class="kpi-note"><?= e($kpi['sub_note']) ?></span>
+                </div>
+            </div>
+            <?php else: ?>
             <a href="<?= e($kpi['href']) ?>"
                class="kpi-card kpi-card--<?= e($sev) ?> kpi-card--accent-<?= e($accent) ?> kpi-card--priority-<?= e($prio) ?>"
-               aria-label="<?= e($kpi['label'] . ': ' . $kpi['display'] . ', ' . $kpi['status_text'] . '. ' . $kpi['cta_hint']) ?>">
+               aria-label="<?= e($kpi['label'] . ': ' . $kpi['display'] . ', ' . $statusLabel . '. ' . $kpi['cta_hint']) ?>">
                 <div class="kpi-head">
                     <span class="kpi-pill kpi-pill--<?= e($accent) ?>"><?= e($kpi['label']) ?></span>
                     <span class="kpi-status-text kpi-status-text--<?= e($sev) ?>">
-                        <?= e($kpi['status_text']) ?>
+                        <?= e($statusLabel) ?>
                     </span>
                 </div>
 
                 <div class="kpi-body">
                     <div class="kpi-value-wrap">
                         <span class="kpi-value"><?= e($kpi['display']) ?></span>
-                        <span class="kpi-scope-tag"><?= e($kpi['scope_label']) ?></span>
                     </div>
                 </div>
 
                 <div class="kpi-progress" aria-hidden="true">
-                    <div class="kpi-progress-bar kpi-progress-bar--<?= e($accent) ?>" style="width: <?= e($progressPct) ?>%"></div>
+                    <div class="kpi-progress-bar kpi-progress-bar--<?= e($accent) ?>" data-bar-width="<?= e($barWidth) ?>"></div>
                 </div>
 
                 <div class="kpi-foot">
@@ -173,13 +208,13 @@ include APP_ROOT . '/includes/header.php';
                     <span class="kpi-note"><?= e($kpi['sub_note']) ?></span>
                 </div>
             </a>
+            <?php endif; ?>
             <?php endforeach; ?>
 
             <!-- 6th Card: Active Sessions & MFA Posture (completes symmetric 3x2 grid) -->
             <?php
             $activeSessCount = count($accountSec['active_sessions']);
             $mfaOk = !empty($accountSec['mfa_enabled']);
-            $sessProgress = $mfaOk ? 100 : 50;
             ?>
             <a href="<?= e(app_url('profile.php')) ?>"
                class="kpi-card kpi-card--<?= $mfaOk ? 'healthy' : 'warning' ?> kpi-card--accent-orange"
@@ -194,12 +229,11 @@ include APP_ROOT . '/includes/header.php';
                 <div class="kpi-body">
                     <div class="kpi-value-wrap">
                         <span class="kpi-value"><?= e($activeSessCount) ?></span>
-                        <span class="kpi-scope-tag">Active session<?= $activeSessCount === 1 ? '' : 's' ?></span>
                     </div>
                 </div>
 
                 <div class="kpi-progress" aria-hidden="true">
-                    <div class="kpi-progress-bar kpi-progress-bar--orange" style="width: <?= e($sessProgress) ?>%"></div>
+                    <div class="kpi-progress-bar kpi-progress-bar--orange" data-bar-width="<?= e($mfaOk ? 100 : 45) ?>"></div>
                 </div>
 
                 <div class="kpi-foot">
@@ -405,131 +439,29 @@ include APP_ROOT . '/includes/header.php';
             </div>
             <div class="chart-table-wrap is-hidden" id="chartTimeseriesTable"></div>
         </article>
+    </section>
 
-        <!-- Bento Column 3: Security Events Live Feed (mirrors Image 2's Top Callers list) -->
-        <article class="card bento-card events-card">
+    <!-- C. Operational Row: Access Activity Heatmap (1fr) + Authorized Documents (2fr) -->
+    <section class="dashboard-activity-docs-grid" id="chartsGrid" aria-label="Access Activity and Authorized Documents">
+        <!-- Left: Access Activity Heatmap -->
+        <article class="card chart-card" data-chart-card="heatmap">
             <div class="card-header">
                 <div>
-                    <h2 class="card-title">Security Events</h2>
-                    <p class="card-subtitle">Role-scoped immutable audit stream</p>
+                    <h3 class="card-title">Access Activity by Hour</h3>
+                    <p class="card-subtitle" id="heatmapSubtitle">Spot off-hours access (22:00–05:59)</p>
                 </div>
-                <div class="btn-row">
-                    <button type="button" class="btn btn-secondary btn-sm" id="refreshEventsBtn" aria-label="Refresh security events">
-                        <?= svg_icon('refresh', 'icon-xs') ?>
-                    </button>
-                    <a href="<?= e($scope['full_audit_url']) ?>" class="btn btn-secondary btn-sm">Full Log</a>
-                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-toggle-table="heatmap" aria-expanded="false">
+                    <?= svg_icon('table', 'icon-xs') ?>
+                    <span>Data Table</span>
+                </button>
             </div>
-
-            <div class="filter-chips" role="group" aria-label="Filter Security Events">
-                <button type="button" class="chip-btn is-active" data-event-filter="all" aria-pressed="true">All</button>
-                <button type="button" class="chip-btn" data-event-filter="critical" aria-pressed="false">Critical</button>
-                <button type="button" class="chip-btn" data-event-filter="unauthorized" aria-pressed="false">Blocked</button>
-                <button type="button" class="chip-btn" data-event-filter="integrity" aria-pressed="false">Integrity</button>
-                <button type="button" class="chip-btn" data-event-filter="auth" aria-pressed="false">Auth</button>
-                <button type="button" class="chip-btn" data-event-filter="documents" aria-pressed="false">Docs</button>
+            <div class="chart-stage" id="chartHeatmapStage">
+                <div class="skeleton-box" aria-hidden="true"></div>
             </div>
-
-            <ul class="events-feed" id="securityEventsFeed" aria-live="polite">
-            <?php if (empty($initialEvents['items'])): ?>
-                <li class="empty-panel">
-                    <?= svg_icon('activity', 'icon-md') ?>
-                    <p>No security events match this filter.</p>
-                </li>
-            <?php else: ?>
-                <?php foreach ($initialEvents['items'] as $ev):
-                    $sevLower = strtolower($ev['severity']);
-                    $sevIcon = $ev['severity'] === 'CRITICAL' ? 'x_circle' : ($ev['severity'] === 'WARNING' ? 'alert' : 'check');
-                ?>
-                <li class="event-row event-row--<?= e($sevLower) ?>">
-                    <div class="event-row-top">
-                        <span class="badge <?= e(severity_badge_class($ev['severity'])) ?>">
-                            <?= svg_icon($sevIcon, 'icon-xs') ?>
-                            <span><?= e($ev['severity']) ?></span>
-                        </span>
-                        <span class="event-action mono"><?= e($ev['action']) ?></span>
-                        <span class="event-time" title="<?= e($ev['timestamp']) ?>"><?= e($ev['timestamp_rel']) ?></span>
-                    </div>
-                    <div class="event-row-meta">
-                        <span>Actor: <strong class="mono"><?= e($ev['actor']) ?></strong></span>
-                        <span>Resource:
-                            <?php if ($ev['resource_url']): ?>
-                                <a href="<?= e($ev['resource_url']) ?>" class="mono"><?= e($ev['resource']) ?></a>
-                            <?php else: ?>
-                                <span class="mono"><?= e($ev['resource']) ?></span>
-                            <?php endif; ?>
-                        </span>
-                        <span>Result: <strong><?= e($ev['result']) ?></strong></span>
-                    </div>
-                </li>
-                <?php endforeach; ?>
-            <?php endif; ?>
-            </ul>
+            <div class="chart-table-wrap is-hidden" id="chartHeatmapTable"></div>
         </article>
-    </section>
 
-    <!-- C. Additional Security Telemetry Charts (3-Column Grid) -->
-    <section class="charts-section" aria-label="Detailed Security Telemetry">
-        <div class="charts-grid charts-grid--3col" id="chartsGrid">
-            <!-- Chart 2: Access Activity Heatmap -->
-            <article class="card chart-card" data-chart-card="heatmap">
-                <div class="card-header">
-                    <div>
-                        <h3 class="card-title">Access Activity by Hour</h3>
-                        <p class="card-subtitle" id="heatmapSubtitle">Spot off-hours access (22:00–05:59)</p>
-                    </div>
-                    <button type="button" class="btn btn-secondary btn-sm" data-toggle-table="heatmap" aria-expanded="false">
-                        <?= svg_icon('table', 'icon-xs') ?>
-                        <span>Data Table</span>
-                    </button>
-                </div>
-                <div class="chart-stage" id="chartHeatmapStage">
-                    <div class="skeleton-box" aria-hidden="true"></div>
-                </div>
-                <div class="chart-table-wrap is-hidden" id="chartHeatmapTable"></div>
-            </article>
-
-            <!-- Chart 3: Classification Breakdown -->
-            <article class="card chart-card" data-chart-card="classification">
-                <div class="card-header">
-                    <div>
-                        <h3 class="card-title">Documents by Classification Tier</h3>
-                        <p class="card-subtitle">Counts and share within your clearance</p>
-                    </div>
-                    <button type="button" class="btn btn-secondary btn-sm" data-toggle-table="classification" aria-expanded="false">
-                        <?= svg_icon('table', 'icon-xs') ?>
-                        <span>Data Table</span>
-                    </button>
-                </div>
-                <div class="chart-stage" id="chartClassificationStage">
-                    <div class="skeleton-box" aria-hidden="true"></div>
-                </div>
-                <div class="chart-table-wrap is-hidden" id="chartClassificationTable"></div>
-            </article>
-
-            <!-- Chart 4: Integrity Check History -->
-            <article class="card chart-card" data-chart-card="integrity">
-                <div class="card-header">
-                    <div>
-                        <h3 class="card-title">Integrity Check History</h3>
-                        <p class="card-subtitle" id="integrityLastRunLabel">SHA-256 verification runs</p>
-                    </div>
-                    <button type="button" class="btn btn-secondary btn-sm" data-toggle-table="integrity" aria-expanded="false">
-                        <?= svg_icon('table', 'icon-xs') ?>
-                        <span>Data Table</span>
-                    </button>
-                </div>
-                <div class="chart-stage" id="chartIntegrityStage">
-                    <div class="skeleton-box" aria-hidden="true"></div>
-                </div>
-                <div class="chart-table-wrap is-hidden" id="chartIntegrityTable"></div>
-            </article>
-        </div>
-    </section>
-
-    <!-- D. Workspace Row: Authorized Documents Table + Account Security Panel -->
-    <div class="dashboard-main-grid">
-        <!-- Left Column: Authorized Documents Table -->
+        <!-- Right: Authorized Documents Table -->
         <section class="card docs-panel" aria-label="Authorized Documents">
             <div class="card-header">
                 <div>
@@ -642,88 +574,100 @@ include APP_ROOT . '/includes/header.php';
                 </div>
             </div>
         </section>
+    </section>
 
-        <!-- Right Column: Account Security Panel -->
-        <aside class="side-stack" aria-label="Account Security">
-            <section class="card account-sec-card">
-                <div class="card-header">
-                    <div>
-                        <h2 class="card-title">Account Security</h2>
-                        <p class="card-subtitle"><?= e($accountSec['full_name']) ?> (<span class="mono">@<?= e($accountSec['username']) ?></span>)</p>
-                    </div>
-                    <a href="<?= e(app_url('profile.php')) ?>" class="btn btn-secondary btn-sm">Manage</a>
-                </div>
+    <!-- E. Full-Width Security Events Table -->
+    <section class="card card-brand-top events-panel" aria-label="Security Events">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Security Events</h2>
+                <p class="card-subtitle">Role-scoped immutable audit stream</p>
+            </div>
+            <div class="btn-row">
+                <button type="button" class="btn btn-secondary btn-sm" id="refreshEventsBtn" aria-label="Refresh security events">
+                    <?= svg_icon('refresh', 'icon-xs') ?>
+                    <span>Refresh</span>
+                </button>
+                <a href="<?= e($scope['full_audit_url']) ?>" class="btn btn-primary btn-sm">Full Log</a>
+            </div>
+        </div>
 
-                <dl class="meta-list">
-                    <div class="meta-item">
-                        <dt>Last Login</dt>
-                        <dd><?= e($accountSec['last_login_rel']) ?> &middot; <span class="mono"><?= e($accountSec['last_login_ip']) ?></span></dd>
-                    </div>
-                    <div class="meta-item">
-                        <dt>Device</dt>
-                        <dd><?= e($accountSec['device_label']) ?></dd>
-                    </div>
-                    <div class="meta-item">
-                        <dt>MFA Status</dt>
-                        <dd>
-                            <?php if ($accountSec['mfa_enabled']): ?>
-                                <span class="badge badge-verified"><?= svg_icon('check', 'icon-xs') ?> Enabled (<?= e($accountSec['mfa_method']) ?>)</span>
+        <div class="events-toolbar">
+            <div class="filter-chips" role="group" aria-label="Filter Security Events">
+                <button type="button" class="chip-btn is-active" data-event-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="chip-btn" data-event-filter="critical" aria-pressed="false">Critical</button>
+                <button type="button" class="chip-btn" data-event-filter="unauthorized" aria-pressed="false">Blocked</button>
+                <button type="button" class="chip-btn" data-event-filter="integrity" aria-pressed="false">Integrity</button>
+                <button type="button" class="chip-btn" data-event-filter="auth" aria-pressed="false">Auth</button>
+                <button type="button" class="chip-btn" data-event-filter="documents" aria-pressed="false">Docs</button>
+            </div>
+            <span class="events-stream-tag">
+                <span class="events-stream-dot" aria-hidden="true"></span>
+                <span>Immutable Audit Stream</span>
+            </span>
+        </div>
+
+        <div class="table-wrap events-table-wrap">
+            <table class="data-table events-table" id="securityEventsTable">
+                <thead>
+                    <tr>
+                        <th scope="col">Severity</th>
+                        <th scope="col">Event</th>
+                        <th scope="col">Actor</th>
+                        <th scope="col">Resource</th>
+                        <th scope="col">Result</th>
+                        <th scope="col">Time</th>
+                    </tr>
+                </thead>
+                <tbody id="securityEventsFeed" aria-live="polite">
+                <?php if (empty($initialEvents['items'])): ?>
+                    <tr>
+                        <td colspan="6" class="events-state-cell">
+                            <div class="events-state-box">
+                                <?= svg_icon('activity', 'icon-md') ?>
+                                <p>No security events match this filter.</p>
+                            </div>
+                        </td>
+                    </tr>
+                <?php else: ?>
+                    <?php foreach ($initialEvents['items'] as $ev):
+                        $sevUpper = strtoupper((string) $ev['severity']);
+                        $sevPillClass = $sevUpper === 'CRITICAL' ? 'badge-critical' : ($sevUpper === 'WARNING' ? 'badge-elevated' : 'badge-healthy');
+                        $sevIcon = $sevUpper === 'CRITICAL' ? 'x_circle' : ($sevUpper === 'WARNING' ? 'alert' : 'check');
+                        $resLabel = (string) $ev['result'];
+                        $resPillClass = in_array($resLabel, ['Tampered', 'Failed', 'Blocked'], true)
+                            ? ($resLabel === 'Tampered' ? 'badge-critical' : 'badge-elevated')
+                            : ($resLabel === 'Revoked' ? 'badge-neutral' : 'badge-healthy');
+                    ?>
+                    <tr>
+                        <td>
+                            <span class="badge-pill <?= e($sevPillClass) ?>">
+                                <?= svg_icon($sevIcon, 'icon-xs') ?>
+                                <span><?= e($sevUpper) ?></span>
+                            </span>
+                        </td>
+                        <td><span class="mono"><?= e($ev['action']) ?></span></td>
+                        <td><span class="mono"><?= e($ev['actor']) ?></span></td>
+                        <td>
+                            <?php if ($ev['resource_url']): ?>
+                                <a href="<?= e($ev['resource_url']) ?>" class="mono"><?= e($ev['resource']) ?></a>
                             <?php else: ?>
-                                <span class="badge badge-warning"><?= svg_icon('alert', 'icon-xs') ?> Not Configured</span>
+                                <span class="mono"><?= e($ev['resource']) ?></span>
                             <?php endif; ?>
-                        </dd>
-                    </div>
-                    <div class="meta-item">
-                        <dt>Session Expiry</dt>
-                        <dd>
-                            <span class="mono" id="accountSessionCountdown" data-seconds="<?= e($accountSec['session']['remaining_seconds']) ?>">--:--</span>
-                            <span class="text-muted">(Server-enforced)</span>
-                        </dd>
-                    </div>
-                    <div class="meta-item meta-item-stack">
-                        <dt>Session Cookie Flags</dt>
-                        <dd class="cookie-badges">
-                            <?php foreach ($accountSec['cookies'] as $ck): ?>
-                                <span class="badge <?= $ck['active'] ? 'badge-verified' : 'badge-warning' ?>" title="<?= e($ck['detail']) ?>">
-                                    <?= svg_icon($ck['active'] ? 'check' : 'alert', 'icon-xs') ?>
-                                    <span><?= e($ck['label']) ?></span>
-                                </span>
-                            <?php endforeach; ?>
-                        </dd>
-                    </div>
-                </dl>
-
-                <div class="sessions-block">
-                    <h3 class="sessions-heading">Active Sessions (<?= e(count($accountSec['active_sessions'])) ?>)</h3>
-                    <?php if (empty($accountSec['active_sessions'])): ?>
-                        <p class="text-muted">No active sessions recorded.</p>
-                    <?php else: ?>
-                        <ul class="sessions-list" id="activeSessionsList">
-                            <?php foreach ($accountSec['active_sessions'] as $sess): ?>
-                            <li class="session-item" data-session-pk="<?= e($sess['session_pk']) ?>">
-                                <div>
-                                    <div class="session-device">
-                                        <strong><?= e($sess['device_label']) ?></strong>
-                                        <?php if ($sess['is_current']): ?>
-                                            <span class="badge badge-info">Current</span>
-                                        <?php endif; ?>
-                                    </div>
-                                    <div class="session-meta mono">
-                                        <?= e($sess['ip_masked']) ?> &middot; Seen <?= e($sess['last_seen_at']) ?>
-                                    </div>
-                                </div>
-                                <button type="button"
-                                        class="btn btn-secondary btn-sm"
-                                        data-revoke-session="<?= e($sess['session_pk']) ?>"
-                                        data-is-current="<?= $sess['is_current'] ? '1' : '0' ?>">Revoke</button>
-                            </li>
-                            <?php endforeach; ?>
-                        </ul>
-                    <?php endif; ?>
-                </div>
-            </section>
-        </aside>
-    </div>
+                        </td>
+                        <td>
+                            <span class="badge-pill <?= e($resPillClass) ?>"><?= e($resLabel) ?></span>
+                        </td>
+                        <td>
+                            <span title="<?= e($ev['timestamp']) ?>"><?= e($ev['timestamp_rel']) ?></span>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </section>
 </div>
 
 <!-- Restricted Document Download Confirmation Modal -->

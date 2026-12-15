@@ -383,7 +383,11 @@ $search       = trim((string) ($_GET['q'] ?? ''));
 $roleFilter   = (string) ($_GET['role'] ?? '');
 $deptFilter   = isset($_GET['department_id']) && ctype_digit((string) $_GET['department_id']) ? (int) $_GET['department_id'] : 0;
 $statusFilter = (string) ($_GET['status'] ?? '');
+$allowedSorts = ['status', 'name', 'role', 'dept', 'mfa', 'attempts', 'pw_age', 'last_login'];
 $sort         = (string) ($_GET['sort'] ?? 'status');
+if (!in_array($sort, $allowedSorts, true)) {
+    $sort = 'status';
+}
 $dir          = strtolower((string) ($_GET['dir'] ?? 'asc')) === 'desc' ? 'desc' : 'asc';
 $perPage      = 25;
 $page         = isset($_GET['page']) && ctype_digit((string) $_GET['page']) ? max(1, (int) $_GET['page']) : 1;
@@ -408,6 +412,7 @@ usort($filteredUsers, static function (array $a, array $b) use ($sort, $dir): in
         'name'       => strcasecmp((string) $a['full_name'], (string) $b['full_name']),
         'role'       => strcasecmp((string) $a['role'], (string) $b['role']),
         'dept'       => strcasecmp((string) $a['department_code'], (string) $b['department_code']),
+        'mfa'        => ((int) $a['mfa_enabled']) <=> ((int) $b['mfa_enabled']),
         'attempts'   => ((int) $a['failed_login_count']) <=> ((int) $b['failed_login_count']),
         'last_login' => strcmp((string) ($a['last_login_at'] ?? ''), (string) ($b['last_login_at'] ?? '')),
         'pw_age'     => strcmp((string) ($a['password_changed_at'] ?? ''), (string) ($b['password_changed_at'] ?? '')),
@@ -423,10 +428,15 @@ $offset = ($page - 1) * $perPage;
 $users = array_slice($filteredUsers, $offset, $perPage);
 
 $editUser = null;
+$editLookupId = null;
 if (isset($_GET['edit']) && ctype_digit((string) $_GET['edit'])) {
-    $editId = (int) $_GET['edit'];
+    $editLookupId = (int) $_GET['edit'];
+} elseif (!empty($errors) && $_SERVER['REQUEST_METHOD'] === 'POST' && in_array((string) ($_POST['action'] ?? ''), ['update_user', 'reset_password'], true) && ctype_digit((string) ($_POST['user_id'] ?? ''))) {
+    $editLookupId = (int) $_POST['user_id'];
+}
+if ($editLookupId !== null) {
     foreach ($allUsers as $u) {
-        if ((int) $u['user_id'] === $editId) {
+        if ((int) $u['user_id'] === $editLookupId) {
             $editUser = $u;
             break;
         }
@@ -447,48 +457,106 @@ $sortLink = static function (string $col) use ($baseQuery, $sort, $dir): string 
     return app_url('admin/users.php?' . http_build_query(array_merge($baseQuery, ['sort' => $col, 'dir' => $nextDir, 'page' => 1])));
 };
 
+$renderSortHeader = static function (string $col, string $label) use ($sortLink, $sort, $dir): string {
+    $isSorted = $sort === $col;
+    $ariaSort = $isSorted ? ($dir === 'asc' ? 'ascending' : 'descending') : 'none';
+    $indicator = $isSorted ? ($dir === 'asc' ? '↑' : '↓') : '↕';
+    $btnClass = 'sort-btn' . ($isSorted ? ' is-sorted' : '');
+    return '<th scope="col" aria-sort="' . e($ariaSort) . '">'
+        . '<a href="' . e($sortLink($col)) . '" class="' . e($btnClass) . '">'
+        . '<span>' . e($label) . '</span>'
+        . '<span class="sort-indicator" aria-hidden="true">' . e($indicator) . '</span>'
+        . '</a></th>';
+};
+
+$hasActiveFilters = ($search !== '' || $roleFilter !== '' || $deptFilter > 0 || $statusFilter !== '');
+$maxDeptCount = 1;
+foreach ($deptCounts as $dc) {
+    if ((int) $dc['count'] > $maxDeptCount) {
+        $maxDeptCount = (int) $dc['count'];
+    }
+}
+
 include APP_ROOT . '/includes/header.php';
 ?>
 
-<section class="grid-stats">
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Total Accounts</div>
-            <div class="stat-value"><?= e($counts['total']) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-blue"><?= svg_icon('users', 'icon-md') ?></div>
-    </div>
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Active</div>
-            <div class="stat-value"><?= e($counts['Active']) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-green"><?= svg_icon('check', 'icon-md') ?></div>
-    </div>
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Locked Out</div>
-            <div class="stat-value <?= $counts['Locked'] > 0 ? 'text-danger' : '' ?>"><?= e($counts['Locked']) ?></div>
-        </div>
-        <div class="stat-icon stat-icon-red"><?= svg_icon('lock', 'icon-md') ?></div>
-    </div>
-    <div class="stat-card">
-        <div>
-            <div class="stat-label">Accounts by Department</div>
-            <div class="bar-list mt-2">
-                <?php $maxDept = max(1, max(array_column($deptCounts, 'count'))); ?>
-                <?php foreach ($deptCounts as $dc): ?>
-                    <div class="bar-row">
-                        <div class="bar-label">
-                            <span class="mono"><?= e($dc['code']) ?></span>
-                            <span class="mono"><?= e($dc['count']) ?></span>
-                        </div>
-                        <div class="bar-track">
-                            <div class="bar-fill bar-fill-internal" data-bar-width="<?= e(round(($dc['count'] / $maxDept) * 100, 1)) ?>"></div>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
+<?php
+$activePct = $counts['total'] > 0 ? round(($counts['Active'] / $counts['total']) * 100, 1) : 0;
+$lockedCount = (int) ($counts['Locked'] ?? 0);
+$inactiveCount = (int) ($counts['Inactive'] ?? 0);
+?>
+<section class="grid-stats grid-stats--compact" aria-label="Account Summary Indicators">
+    <div class="stat-card stat-card--compact stat-card--brand">
+        <div class="stat-card-body">
+            <div class="stat-card-head">
+                <div class="stat-label">Total Accounts</div>
+                <div class="stat-icon stat-icon-blue"><?= svg_icon('users', 'icon-md') ?></div>
             </div>
+            <div class="stat-value"><?= e($counts['total']) ?></div>
+            <div class="stat-note">
+                <span><?= e($inactiveCount) ?> inactive</span>
+                <span>&middot;</span>
+                <span><?= e(count($deptCounts)) ?> departments</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="stat-card stat-card--compact <?= $counts['Active'] > 0 ? 'stat-card--healthy' : 'stat-card--neutral' ?>">
+        <div class="stat-card-body">
+            <div class="stat-card-head">
+                <div class="stat-label">Active</div>
+                <div class="stat-icon <?= $counts['Active'] > 0 ? 'stat-icon-green' : 'stat-icon-neutral' ?>"><?= svg_icon('check', 'icon-md') ?></div>
+            </div>
+            <div class="stat-value"><?= e($counts['Active']) ?></div>
+            <div class="stat-note">
+                <span class="stat-status-text <?= $counts['Active'] > 0 ? 'stat-status-text--healthy' : 'stat-status-text--neutral' ?>">
+                    <?= $counts['Active'] > 0 ? 'Healthy' : 'No Data' ?>
+                </span>
+                <span>&middot;</span>
+                <span><?= e($activePct) ?>% of total accounts</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="stat-card stat-card--compact <?= $lockedCount > 0 ? 'stat-card--critical' : 'stat-card--neutral' ?>">
+        <div class="stat-card-body">
+            <div class="stat-card-head">
+                <div class="stat-label">Locked Out</div>
+                <div class="stat-icon <?= $lockedCount > 0 ? 'stat-icon-red' : 'stat-icon-neutral' ?>"><?= svg_icon('lock', 'icon-md') ?></div>
+            </div>
+            <div class="stat-value <?= $lockedCount > 0 ? 'text-danger' : '' ?>"><?= e($lockedCount) ?></div>
+            <div class="stat-note">
+                <span class="stat-status-text <?= $lockedCount > 0 ? 'stat-status-text--critical' : 'stat-status-text--neutral' ?>">
+                    <?= $lockedCount > 0 ? 'Critical' : 'None Locked' ?>
+                </span>
+                <span>&middot;</span>
+                <span><?= $lockedCount > 0 ? 'Requires admin unlock' : 'No lockouts recorded' ?></span>
+            </div>
+        </div>
+    </div>
+
+    <div class="stat-card stat-card--compact stat-card--brand">
+        <div class="stat-card-body">
+            <div class="stat-card-head">
+                <div class="stat-label">Accounts by Department</div>
+                <div class="stat-icon stat-icon-blue"><?= svg_icon('shield', 'icon-md') ?></div>
+            </div>
+            <?php if (empty($deptCounts)): ?>
+                <div class="stat-note">No departments configured.</div>
+            <?php else: ?>
+                <div class="dept-bars" aria-label="Department account counts">
+                    <?php foreach ($deptCounts as $dc): ?>
+                        <?php $barPct = (int) round(((int) $dc['count'] / $maxDeptCount) * 100); ?>
+                        <div class="dept-bar-row" title="<?= e($dc['name']) ?>: <?= e($dc['count']) ?>">
+                            <span class="dept-bar-label"><?= e($dc['code']) ?></span>
+                            <span class="dept-bar-track" aria-hidden="true">
+                                <span class="dept-bar-fill" data-bar-width="<?= e($barPct) ?>"></span>
+                            </span>
+                            <span class="dept-bar-count"><?= e($dc['count']) ?></span>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
 </section>
@@ -517,7 +585,9 @@ include APP_ROOT . '/includes/header.php';
         </button>
     </div>
 
-    <form method="get" action="<?= e(app_url('admin/users.php')) ?>" class="filter-bar">
+    <form method="get" action="<?= e(app_url('admin/users.php')) ?>" class="filter-bar users-filter-bar">
+        <input type="hidden" name="sort" value="<?= e($sort) ?>">
+        <input type="hidden" name="dir" value="<?= e($dir) ?>">
         <div class="filter-field filter-field-lg">
             <label for="user_q">Search Name, Username, Employee Code, or Email</label>
             <input type="text" id="user_q" name="q" class="form-control" value="<?= e($search) ?>" placeholder="e.g., Rachel, EMP-0011, @meridian-sec" data-debounced-search>
@@ -551,66 +621,95 @@ include APP_ROOT . '/includes/header.php';
                 <?php endforeach; ?>
             </select>
         </div>
-        <div class="btn-row">
+        <div class="btn-row users-filter-actions">
             <button type="submit" class="btn btn-primary btn-sm">Apply</button>
             <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-secondary btn-sm">Reset</a>
         </div>
     </form>
 
-    <div class="text-xs text-muted mb-2" aria-live="polite">
+    <div class="users-results-meta mb-2" aria-live="polite">
         Showing <strong class="mono"><?= e($totalFiltered > 0 ? ($offset + 1) : 0) ?>–<?= e(min($offset + $perPage, $totalFiltered)) ?></strong> of <strong class="mono"><?= e($totalFiltered) ?></strong> accounts
     </div>
 
-    <div class="table-wrap table-wrap--sticky-first">
-        <table class="data-table data-table--responsive data-table--sticky">
+    <div class="table-wrap table-wrap--sticky-first users-table-wrap">
+        <table class="data-table data-table--sticky users-table">
             <thead>
                 <tr>
-                    <th scope="col"><a href="<?= e($sortLink('name')) ?>" class="sort-btn">User</a></th>
-                    <th scope="col"><a href="<?= e($sortLink('role')) ?>" class="sort-btn">Role</a></th>
-                    <th scope="col"><a href="<?= e($sortLink('dept')) ?>" class="sort-btn">Department</a></th>
-                    <th scope="col">MFA</th>
-                    <th scope="col"><a href="<?= e($sortLink('status')) ?>" class="sort-btn">Status</a></th>
-                    <th scope="col"><a href="<?= e($sortLink('attempts')) ?>" class="sort-btn">Failed Attempts</a></th>
-                    <th scope="col"><a href="<?= e($sortLink('pw_age')) ?>" class="sort-btn">Password Age</a></th>
-                    <th scope="col"><a href="<?= e($sortLink('last_login')) ?>" class="sort-btn">Last Activity</a></th>
+                    <?= $renderSortHeader('name', 'User') ?>
+                    <?= $renderSortHeader('role', 'Role') ?>
+                    <?= $renderSortHeader('dept', 'Department') ?>
+                    <?= $renderSortHeader('mfa', 'MFA') ?>
+                    <?= $renderSortHeader('status', 'Status') ?>
+                    <?= $renderSortHeader('attempts', 'Failed Attempts') ?>
+                    <?= $renderSortHeader('pw_age', 'Password Age') ?>
+                    <?= $renderSortHeader('last_login', 'Last Activity') ?>
                     <th scope="col" class="col-actions-fixed">Actions</th>
                 </tr>
             </thead>
             <tbody>
             <?php if (empty($users)): ?>
-                <tr><td colspan="9" class="empty-state">No user accounts matched your filter criteria.</td></tr>
+                <tr>
+                    <td colspan="9" class="empty-cell">
+                        <div class="empty-panel">
+                            <?= svg_icon('search', 'icon-lg') ?>
+                            <strong>No user accounts matched your filter criteria</strong>
+                            <span><?= $hasActiveFilters ? 'Try adjusting your search query or clearing the active filters.' : 'No accounts are currently available.' ?></span>
+                            <?php if ($hasActiveFilters): ?>
+                                <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-secondary btn-sm">Reset Filters</a>
+                            <?php endif; ?>
+                        </div>
+                    </td>
+                </tr>
             <?php else: ?>
                 <?php foreach ($users as $u): ?>
                     <?php
                     $isLocked = $u['account_status'] === 'Locked';
                     $attempts = (int) $u['failed_login_count'];
-                    $meterClass = $attempts >= 5 ? 'attempt-meter--crit' : ($attempts >= 3 ? 'attempt-meter--warn' : '');
+                    $meterClass = $attempts >= 4 ? 'attempt-meter--crit' : ($attempts >= 1 ? 'attempt-meter--warn' : 'attempt-meter--zero');
                     $meterPct = min(100, (int) round(($attempts / MAX_LOGIN_ATTEMPTS) * 100));
                     $pwDays = $u['password_changed_at'] ? (int) floor((time() - strtotime((string) $u['password_changed_at'])) / 86400) : null;
+                    $isSelf = (int) $u['user_id'] === (int) $currentUser['user_id'];
+                    $menuId = 'user-action-menu-' . (int) $u['user_id'];
+                    $avatarMeta = avatar_fallback_meta((string) $u['full_name']);
+                    $avatarUrl = ((string) ($u['avatar_path'] ?? '') !== '')
+                        ? app_url('avatar.php?u=' . (int) $u['user_id'] . '&v=' . urlencode((string) (strtotime((string) ($u['avatar_updated_at'] ?? '')) ?: 1)))
+                        : '';
+                    $lastLoginLabel = $u['last_login_at'] ? format_datetime((string) $u['last_login_at']) : 'Never';
+                    $lastIpLabel = $u['last_login_ip'] ? mask_ip_address((string) $u['last_login_ip'], (string) $currentUser['role']) : '—';
+                    $pwAgeLabel = $pwDays === null ? 'Never' : ($pwDays . 'd');
+                    $mfaLabel = ((int) $u['mfa_enabled'] === 1) ? (string) ($u['mfa_method'] ?: 'MFA') : 'Off';
                     ?>
                     <tr class="<?= $isLocked ? 'row-locked' : '' ?>">
                         <td data-label="User">
-                            <div class="btn-row" style="gap:10px;flex-wrap:nowrap;">
+                            <div class="users-identity">
                                 <?= render_user_avatar($u, 'avatar-sm') ?>
-                                <div>
-                                    <strong><?= e($u['full_name']) ?></strong>
-                                    <span class="cell-sub mono"><?= e($u['username']) ?> &middot; <?= e($u['employee_code']) ?> &middot; <?= e($u['email']) ?></span>
+                                <div class="users-identity-text">
+                                    <strong class="users-identity-name"><?= e($u['full_name']) ?></strong>
+                                    <span class="cell-sub users-cell-sub mono"><?= e($u['username']) ?> &middot; <?= e($u['employee_code']) ?> &middot; <?= e($u['email']) ?></span>
                                 </div>
                             </div>
                         </td>
                         <td data-label="Role"><?= render_badge('role', (string) $u['role']) ?></td>
-                        <td data-label="Department"><?= render_badge('dept', (string) $u['department_code']) ?></td>
+                        <td data-label="Department">
+                            <span class="badge badge--dept badge-dept--soft">
+                                <?= svg_icon('table', 'icon-xs') ?>
+                                <span><?= e($u['department_code']) ?></span>
+                            </span>
+                        </td>
                         <td data-label="MFA">
                             <?php if ((int) $u['mfa_enabled'] === 1): ?>
                                 <?= render_badge('status', 'Active', (string) ($u['mfa_method'] ?: 'MFA')) ?>
                             <?php else: ?>
-                                <?= render_badge('status', 'Archived', 'Off') ?>
+                                <span class="badge badge--status badge-mfa-off">
+                                    <?= svg_icon('alert', 'icon-xs') ?>
+                                    <span>Off</span>
+                                </span>
                             <?php endif; ?>
                         </td>
                         <td data-label="Status">
                             <?= render_badge('status', (string) $u['account_status']) ?>
                             <?php if ($isLocked && $u['locked_until']): ?>
-                                <span class="cell-sub ts-mono" data-lock-until="<?= e(strtotime((string) $u['locked_until'])) ?>">
+                                <span class="cell-sub users-cell-sub ts-mono" data-lock-until="<?= e(strtotime((string) $u['locked_until'])) ?>">
                                     until <?= e(format_datetime($u['locked_until'])) ?>
                                 </span>
                             <?php endif; ?>
@@ -623,24 +722,46 @@ include APP_ROOT . '/includes/header.php';
                                 <span><?= e($attempts) ?>/<?= e(MAX_LOGIN_ATTEMPTS) ?></span>
                             </span>
                         </td>
-                        <td data-label="Password Age" class="ts-mono text-xs">
+                        <td data-label="Password Age" class="ts-mono">
                             <?php if ($pwDays === null): ?>
-                                Never
+                                <span class="text-muted">Never</span>
                             <?php elseif ($pwDays > 90): ?>
-                                <span class="text-warning"><?= e($pwDays) ?>d</span>
+                                <span class="badge badge-pw-stale" title="Password older than 90 days">
+                                    <?= svg_icon('clock', 'icon-xs') ?>
+                                    <span><?= e($pwDays) ?>d</span>
+                                </span>
                             <?php else: ?>
-                                <?= e($pwDays) ?>d
+                                <span><?= e($pwDays) ?>d</span>
                             <?php endif; ?>
                         </td>
                         <td data-label="Last Activity">
                             <?= format_timestamp_html($u['last_login_at']) ?>
                             <?php if ($u['last_login_ip']): ?>
-                                <span class="cell-sub ts-mono"><?= e(mask_ip_address($u['last_login_ip'], (string) $currentUser['role'])) ?></span>
+                                <span class="cell-sub users-cell-sub ts-mono"><?= e(mask_ip_address($u['last_login_ip'], (string) $currentUser['role'])) ?></span>
                             <?php endif; ?>
                         </td>
                         <td data-label="Actions" class="col-actions-fixed">
-                            <div class="table-actions" style="justify-content:flex-end;">
-                                <a href="<?= e(app_url('admin/users.php?edit=' . $u['user_id'])) ?>" class="btn btn-secondary btn-sm">Edit</a>
+                            <div class="table-actions users-table-actions">
+                                <a href="<?= e(app_url('admin/users.php?edit=' . $u['user_id'])) ?>"
+                                   class="btn btn-secondary btn-sm"
+                                   data-edit-user-trigger
+                                   data-user-id="<?= e($u['user_id']) ?>"
+                                   data-user-username="<?= e($u['username']) ?>"
+                                   data-user-fullname="<?= e($u['full_name']) ?>"
+                                   data-user-email="<?= e($u['email']) ?>"
+                                   data-user-empcode="<?= e($u['employee_code']) ?>"
+                                   data-user-role="<?= e($u['role']) ?>"
+                                   data-user-dept-id="<?= e($u['department_id']) ?>"
+                                   data-user-dept-code="<?= e($u['department_code']) ?>"
+                                   data-user-status="<?= e($u['account_status']) ?>"
+                                   data-user-mfa="<?= e((int) $u['mfa_enabled']) ?>"
+                                   data-user-mfa-label="<?= e($mfaLabel) ?>"
+                                   data-user-last-login="<?= e($lastLoginLabel) ?>"
+                                   data-user-last-ip="<?= e($lastIpLabel) ?>"
+                                   data-user-pw-age="<?= e($pwAgeLabel) ?>"
+                                   data-user-avatar-url="<?= e($avatarUrl) ?>"
+                                   data-user-initials="<?= e($avatarMeta['initials']) ?>"
+                                   data-user-palette="<?= e($avatarMeta['palette_idx']) ?>">Edit</a>
                                 <?php if ($isLocked): ?>
                                     <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form"
                                           data-confirm="Unlock account <?= e($u['username']) ?> and reset failed attempts?">
@@ -650,26 +771,46 @@ include APP_ROOT . '/includes/header.php';
                                         <button type="submit" class="btn btn-success btn-sm">Unlock</button>
                                     </form>
                                 <?php endif; ?>
-                                <?php if ((int) $u['user_id'] !== (int) $currentUser['user_id']): ?>
-                                    <?php if ($u['account_status'] === 'Active'): ?>
-                                        <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form"
-                                              data-prompt-reason="Enter reason for deactivating <?= e($u['username']) ?>:">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="action" value="toggle_status">
-                                            <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
-                                            <input type="hidden" name="new_status" value="Inactive">
-                                            <input type="hidden" name="reason" value="">
-                                            <button type="submit" class="btn btn-danger btn-sm">Deactivate</button>
-                                        </form>
-                                    <?php elseif ($u['account_status'] === 'Inactive'): ?>
-                                        <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="inline-form">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="action" value="toggle_status">
-                                            <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
-                                            <input type="hidden" name="new_status" value="Active">
-                                            <button type="submit" class="btn btn-success btn-sm">Activate</button>
-                                        </form>
-                                    <?php endif; ?>
+                                <?php if (!$isSelf && in_array($u['account_status'], ['Active', 'Inactive'], true)): ?>
+                                    <div class="action-menu-wrap" data-action-menu-wrap>
+                                        <button type="button"
+                                                class="btn btn-secondary btn-sm btn-more-actions"
+                                                aria-haspopup="menu"
+                                                aria-expanded="false"
+                                                aria-controls="<?= e($menuId) ?>"
+                                                aria-label="More actions for <?= e($u['username']) ?>"
+                                                data-action-menu-trigger>
+                                            <span aria-hidden="true">&#8942;</span>
+                                        </button>
+                                        <div id="<?= e($menuId) ?>" class="action-menu-dropdown is-hidden" role="menu" data-action-menu>
+                                            <?php if ($u['account_status'] === 'Active'): ?>
+                                                <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="action-menu-form"
+                                                      data-prompt-reason="Enter reason for deactivating <?= e($u['username']) ?>:">
+                                                    <?= csrf_field() ?>
+                                                    <input type="hidden" name="action" value="toggle_status">
+                                                    <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
+                                                    <input type="hidden" name="new_status" value="Inactive">
+                                                    <input type="hidden" name="reason" value="">
+                                                    <button type="submit" class="action-menu-item action-menu-item--danger" role="menuitem">
+                                                        <?= svg_icon('x_circle', 'icon-xs') ?>
+                                                        <span>Deactivate</span>
+                                                    </button>
+                                                </form>
+                                            <?php elseif ($u['account_status'] === 'Inactive'): ?>
+                                                <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="action-menu-form"
+                                                      data-confirm="Activate account <?= e($u['username']) ?>?">
+                                                    <?= csrf_field() ?>
+                                                    <input type="hidden" name="action" value="toggle_status">
+                                                    <input type="hidden" name="user_id" value="<?= e($u['user_id']) ?>">
+                                                    <input type="hidden" name="new_status" value="Active">
+                                                    <button type="submit" class="action-menu-item action-menu-item--success" role="menuitem">
+                                                        <?= svg_icon('check', 'icon-xs') ?>
+                                                        <span>Activate</span>
+                                                    </button>
+                                                </form>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
                                 <?php endif; ?>
                             </div>
                         </td>
@@ -683,84 +824,148 @@ include APP_ROOT . '/includes/header.php';
     <?php if ($totalPages > 1): ?>
         <div class="table-footer">
             <span class="table-meta">Page <?= e($page) ?> of <?= e($totalPages) ?></span>
-            <div class="pagination-controls">
+            <nav class="pagination-controls" aria-label="User directory pagination">
                 <?php if ($page > 1): ?>
                     <a href="<?= e(app_url('admin/users.php?' . http_build_query(array_merge($baseQuery, ['page' => $page - 1])))) ?>" class="btn btn-secondary btn-sm">Previous</a>
                 <?php endif; ?>
+                <?php
+                $startPage = max(1, $page - 2);
+                $endPage   = min($totalPages, $page + 2);
+                for ($p = $startPage; $p <= $endPage; $p++):
+                ?>
+                    <a href="<?= e(app_url('admin/users.php?' . http_build_query(array_merge($baseQuery, ['page' => $p])))) ?>"
+                       class="btn btn-sm pagination-page <?= $p === $page ? 'btn-primary is-active' : 'btn-secondary' ?>"
+                       <?= $p === $page ? 'aria-current="page"' : '' ?>><?= e($p) ?></a>
+                <?php endfor; ?>
                 <?php if ($page < $totalPages): ?>
                     <a href="<?= e(app_url('admin/users.php?' . http_build_query(array_merge($baseQuery, ['page' => $page + 1])))) ?>" class="btn btn-secondary btn-sm">Next</a>
                 <?php endif; ?>
-            </div>
+            </nav>
         </div>
     <?php endif; ?>
 </section>
 
-<?php if ($editUser !== null): ?>
-<div class="grid-two">
-    <section class="card">
-        <div class="card-header">
-            <h2 class="card-title">Edit Account: <?= e($editUser['username']) ?></h2>
-            <a href="<?= e(app_url('admin/users.php')) ?>" class="btn btn-secondary btn-sm">Close</a>
+<?php
+$editAvatarMeta = $editUser ? avatar_fallback_meta((string) $editUser['full_name']) : ['initials' => 'SD', 'palette_idx' => 0];
+$editPwDays = ($editUser && !empty($editUser['password_changed_at']))
+    ? (int) floor((time() - strtotime((string) $editUser['password_changed_at'])) / 86400)
+    : null;
+$editLastLogin = ($editUser && !empty($editUser['last_login_at'])) ? format_datetime((string) $editUser['last_login_at']) : 'Never';
+$editLastIp = ($editUser && !empty($editUser['last_login_ip'])) ? mask_ip_address((string) $editUser['last_login_ip'], (string) $currentUser['role']) : '—';
+$editMfaOn = $editUser && (int) $editUser['mfa_enabled'] === 1;
+$editMfaLabel = $editMfaOn ? (string) ($editUser['mfa_method'] ?: 'MFA') : 'Off';
+?>
+<div class="modal-backdrop <?= $editUser === null ? 'is-hidden' : '' ?>" id="editUserModal" role="dialog" aria-modal="true" aria-labelledby="editUserModalTitle">
+    <div class="modal-card modal-card--edit-user">
+        <div class="modal-header modal-header--between">
+            <h2 id="editUserModalTitle" class="card-title">Edit Account: <span id="editModalUsernameLabel"><?= e($editUser['username'] ?? '') ?></span></h2>
+            <button type="button" class="btn btn-secondary btn-sm modal-close-btn" data-close-edit-modal aria-label="Close edit user modal">&times; Close</button>
         </div>
-        <form method="post" action="<?= e(app_url('admin/users.php')) ?>">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="update_user">
-            <input type="hidden" name="user_id" value="<?= e($editUser['user_id']) ?>">
 
-            <div class="form-group">
-                <label class="form-label" for="edit_full_name">Full Name</label>
-                <input type="text" id="edit_full_name" name="full_name" class="form-control" value="<?= e($editUser['full_name']) ?>" required>
+        <div class="edit-user-profile" id="editUserProfileBanner">
+            <div class="edit-user-profile-head">
+                <div id="editModalAvatar">
+                    <?php if ($editUser !== null): ?>
+                        <?= render_user_avatar($editUser, 'avatar-md') ?>
+                    <?php else: ?>
+                        <span class="avatar-circle avatar-md avatar-tone-0" aria-hidden="true">SD</span>
+                    <?php endif; ?>
+                </div>
+                <div class="edit-user-profile-identity">
+                    <div class="edit-user-profile-name" id="editModalProfileName"><?= e($editUser['full_name'] ?? '') ?></div>
+                    <div class="edit-user-profile-sub mono" id="editModalProfileSub">
+                        <?= $editUser ? e($editUser['username'] . ' · ' . $editUser['employee_code'] . ' · ' . $editUser['email']) : '' ?>
+                    </div>
+                    <div class="edit-user-profile-badges" id="editModalProfileBadges">
+                        <?php if ($editUser !== null): ?>
+                            <?= render_badge('status', (string) $editUser['account_status']) ?>
+                            <?= render_badge('role', (string) $editUser['role']) ?>
+                            <span class="badge badge--dept badge-dept--soft">
+                                <?= svg_icon('table', 'icon-xs') ?>
+                                <span><?= e($editUser['department_code']) ?></span>
+                            </span>
+                            <span class="badge badge--status <?= $editMfaOn ? 'badge-public' : 'badge-mfa-off' ?>">
+                                <?= svg_icon($editMfaOn ? 'check' : 'alert', 'icon-xs') ?>
+                                <span><?= e($editMfaLabel) ?></span>
+                            </span>
+                        <?php endif; ?>
+                    </div>
+                </div>
             </div>
-            <div class="form-group">
-                <label class="form-label" for="edit_email">Email</label>
-                <input type="email" id="edit_email" name="email" class="form-control" value="<?= e($editUser['email']) ?>" required>
+            <div class="edit-user-profile-meta">
+                <div>
+                    <span class="edit-meta-label">Last Activity</span>
+                    <span class="edit-meta-value mono" id="editModalLastLogin"><?= e($editLastLogin) ?></span>
+                    <span class="edit-meta-sub mono" id="editModalLastIp">IP: <?= e($editLastIp) ?></span>
+                </div>
+                <div>
+                    <span class="edit-meta-label">Password Age</span>
+                    <span class="edit-meta-value mono" id="editModalPwAge"><?= e($editPwDays === null ? 'Never' : ($editPwDays . 'd')) ?></span>
+                </div>
             </div>
-            <div class="form-grid">
-                <div class="form-group">
-                    <label class="form-label" for="edit_role">Role</label>
-                    <select id="edit_role" name="role" class="form-control">
-                        <?php foreach (ROLES as $r): ?>
-                            <option value="<?= e($r) ?>" <?= $editUser['role'] === $r ? 'selected' : '' ?>><?= e($r) ?></option>
-                        <?php endforeach; ?>
-                    </select>
+        </div>
+
+        <div class="edit-modal-sections">
+            <form method="post" action="<?= e(app_url('admin/users.php')) ?>" class="edit-modal-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="update_user">
+                <input type="hidden" name="user_id" id="edit_user_id" value="<?= e($editUser['user_id'] ?? '') ?>">
+
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="edit_full_name">Full Name</label>
+                        <input type="text" id="edit_full_name" name="full_name" class="form-control" value="<?= e($editUser['full_name'] ?? '') ?>" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="edit_email">Email</label>
+                        <input type="email" id="edit_email" name="email" class="form-control" value="<?= e($editUser['email'] ?? '') ?>" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="edit_role">Role</label>
+                        <select id="edit_role" name="role" class="form-control">
+                            <?php foreach (ROLES as $r): ?>
+                                <option value="<?= e($r) ?>" <?= ($editUser && $editUser['role'] === $r) ? 'selected' : '' ?>><?= e($r) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="edit_dept">Department</label>
+                        <select id="edit_dept" name="department_id" class="form-control">
+                            <?php foreach ($departments as $d): ?>
+                                <option value="<?= e($d['department_id']) ?>" <?= ($editUser && (int) $editUser['department_id'] === (int) $d['department_id']) ? 'selected' : '' ?>>
+                                    <?= e($d['department_code'] . ' — ' . $d['department_name']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="edit_dept">Department</label>
-                    <select id="edit_dept" name="department_id" class="form-control">
-                        <?php foreach ($departments as $d): ?>
-                            <option value="<?= e($d['department_id']) ?>" <?= (int) $editUser['department_id'] === (int) $d['department_id'] ? 'selected' : '' ?>>
-                                <?= e($d['department_code'] . ' — ' . $d['department_name']) ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
+                    <label class="form-label" for="dept_change_reason">Department Change Reason (required if changing department)</label>
+                    <input type="text" id="dept_change_reason" name="dept_change_reason" class="form-control" maxlength="250" placeholder="e.g., Internal transfer approved by HR">
                 </div>
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="dept_change_reason">Department Change Reason (required if changing department)</label>
-                <input type="text" id="dept_change_reason" name="dept_change_reason" class="form-control" maxlength="250" placeholder="e.g., Internal transfer approved by HR">
-            </div>
-            <button type="submit" class="btn btn-primary">Save Account Updates</button>
-        </form>
-    </section>
+                <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">Save Account Updates</button>
+                    <button type="button" class="btn btn-secondary" data-close-edit-modal>Cancel</button>
+                </div>
+            </form>
 
-    <section class="card">
-        <div class="card-header">
-            <h2 class="card-title">Reset Password for <?= e($editUser['username']) ?></h2>
-        </div>
-        <p class="text-sm text-muted">Generates a strong temporary password server-side (or uses a custom one) and forces a change upon next login.</p>
-        <form method="post" action="<?= e(app_url('admin/users.php')) ?>" autocomplete="off">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="reset_password">
-            <input type="hidden" name="user_id" value="<?= e($editUser['user_id']) ?>">
-            <div class="form-group">
-                <label class="form-label" for="temp_password">Custom Temporary Password (leave blank to auto-generate)</label>
-                <input type="password" id="temp_password" name="temp_password" class="form-control" minlength="<?= e(PASSWORD_MIN_LENGTH) ?>">
+            <div class="edit-modal-reset-box">
+                <h3 class="edit-reset-title">Reset Password</h3>
+                <p class="text-sm text-muted">Generates a strong temporary password server-side (or uses a custom one) and forces a change upon next login.</p>
+                <form method="post" action="<?= e(app_url('admin/users.php')) ?>" autocomplete="off" class="edit-reset-form">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="reset_password">
+                    <input type="hidden" name="user_id" id="reset_pw_user_id" value="<?= e($editUser['user_id'] ?? '') ?>">
+                    <div class="form-group">
+                        <label class="form-label" for="temp_password">Custom Temporary Password (leave blank to auto-generate)</label>
+                        <input type="password" id="temp_password" name="temp_password" class="form-control" minlength="<?= e(PASSWORD_MIN_LENGTH) ?>">
+                    </div>
+                    <button type="submit" class="btn btn-warning">Set Temporary Password</button>
+                </form>
             </div>
-            <button type="submit" class="btn btn-warning">Set Temporary Password</button>
-        </form>
-    </section>
+        </div>
+    </div>
 </div>
-<?php endif; ?>
 
 <section class="card <?= empty($errors) ? 'is-hidden' : '' ?>" id="createUserPanel">
     <div class="card-header">

@@ -125,6 +125,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'expor
 }
 
 $totalAuth = count($authorizedDocs);
+$verifiedCount = 0;
+$compromisedCount = 0;
+$totalVaultBytes = 0;
+foreach ($authorizedDocs as $authDoc) {
+    $totalVaultBytes += (int) ($authDoc['file_size_bytes'] ?? 0);
+    if (($authDoc['integrity_status'] ?? '') === 'Compromised') {
+        $compromisedCount++;
+    } elseif (($authDoc['integrity_status'] ?? '') === 'Verified') {
+        $verifiedCount++;
+    }
+}
+$lockedCount = count($lockedDocs);
 $totalPages = max(1, (int) ceil($totalAuth / $perPage));
 if ($page > $totalPages) {
     $page = $totalPages;
@@ -182,93 +194,131 @@ $canBatchVerify = in_array($currentUser['role'], ['System Administrator', 'Docum
 include APP_ROOT . '/includes/header.php';
 ?>
 
-<div class="card">
-    <div class="card-header">
+<section class="vault-stats" aria-label="Document Vault Summary">
+    <div class="vault-stat-card">
+        <div class="vault-stat-icon vault-stat-icon--primary"><?= svg_icon('file', 'icon-sm') ?></div>
+        <div class="vault-stat-body">
+            <span class="vault-stat-label">Authorized Records</span>
+            <strong class="vault-stat-value"><?= e($totalAuth) ?></strong>
+        </div>
+    </div>
+    <div class="vault-stat-card">
+        <div class="vault-stat-icon vault-stat-icon--success"><?= svg_icon('check', 'icon-sm') ?></div>
+        <div class="vault-stat-body">
+            <span class="vault-stat-label">Verified Integrity</span>
+            <strong class="vault-stat-value"><?= e($verifiedCount) ?></strong>
+        </div>
+    </div>
+    <div class="vault-stat-card <?= $compromisedCount > 0 ? 'is-alert' : '' ?>">
+        <div class="vault-stat-icon <?= $compromisedCount > 0 ? 'vault-stat-icon--danger' : 'vault-stat-icon--neutral' ?>"><?= svg_icon('alert', 'icon-sm') ?></div>
+        <div class="vault-stat-body">
+            <span class="vault-stat-label">Quarantined</span>
+            <strong class="vault-stat-value"><?= e($compromisedCount) ?></strong>
+        </div>
+    </div>
+    <div class="vault-stat-card">
+        <div class="vault-stat-icon vault-stat-icon--neutral"><?= svg_icon($currentUser['role'] === 'System Administrator' || $currentUser['role'] === 'Auditor' ? 'archive' : 'lock', 'icon-sm') ?></div>
+        <div class="vault-stat-body">
+            <?php if ($currentUser['role'] === 'System Administrator' || $currentUser['role'] === 'Auditor'): ?>
+                <span class="vault-stat-label">Catalog Footprint</span>
+                <strong class="vault-stat-value"><?= e(format_bytes($totalVaultBytes)) ?></strong>
+            <?php else: ?>
+                <span class="vault-stat-label">Clearance-Locked</span>
+                <strong class="vault-stat-value"><?= e($lockedCount) ?></strong>
+            <?php endif; ?>
+        </div>
+    </div>
+</section>
+
+<div class="card card-brand-top vault-card">
+    <div class="card-header vault-card-header">
         <div>
             <h2 class="card-title">Repository Search &amp; Filters</h2>
             <p class="card-subtitle">All downloads are cryptographically verified and logged to the immutable audit trail.</p>
         </div>
         <div class="btn-row">
-            <?php if ($currentUser['role'] !== 'Auditor'): ?>
-                <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn btn-primary btn-sm">
-                    <?= svg_icon('upload', 'icon-xs') ?> Upload Document
-                </a>
-            <?php endif; ?>
             <a href="<?= e(app_url('documents/verify_integrity.php')) ?>" class="btn btn-secondary btn-sm">
                 <?= svg_icon('check', 'icon-xs') ?> Integrity Checks
             </a>
         </div>
     </div>
 
-    <form method="get" action="<?= e(app_url('documents/index.php')) ?>" class="filter-bar" id="vaultFilterForm">
+    <form method="get" action="<?= e(app_url('documents/index.php')) ?>" class="filter-bar vault-filter-bar" id="vaultFilterForm">
         <input type="hidden" name="tab" value="<?= e($tab) ?>">
         <input type="hidden" name="sort" value="<?= e($sort) ?>">
         <input type="hidden" name="dir" value="<?= e($dir) ?>">
         <input type="hidden" name="per_page" value="<?= e($perPage) ?>">
 
-        <div class="filter-field filter-field-lg">
-            <label for="filter_q">Search Title, Code, Owner, or File</label>
-            <input type="text" id="filter_q" name="q" class="form-control" value="<?= e($search) ?>"
-                   placeholder="e.g., Policy, DOC-2026-0001, .xlsx" data-debounced-search>
+        <div class="vault-filter-search-row">
+            <div class="filter-field vault-search-field">
+                <label for="filter_q">Search Title, Code, Owner, or File</label>
+                <div class="vault-search-input-wrap">
+                    <?= svg_icon('search', 'icon-xs') ?>
+                    <input type="text" id="filter_q" name="q" class="form-control" value="<?= e($search) ?>"
+                           placeholder="Search by document title, code (e.g. DOC-2026-0001), owner, or extension..." data-debounced-search>
+                </div>
+            </div>
+
+            <div class="btn-row vault-filter-actions">
+                <button type="submit" class="btn btn-primary btn-sm"><?= svg_icon('search', 'icon-xs') ?> Apply</button>
+                <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Reset</a>
+                <button type="button" class="btn btn-secondary btn-sm" id="saveVaultFilterBtn" data-save-filter-key="securedocs_vault_saved_filters">
+                    Save Filter
+                </button>
+            </div>
         </div>
 
-        <div class="filter-field">
-            <label for="filter_category">Category</label>
-            <select id="filter_category" name="category" class="form-control" data-auto-submit>
-                <option value="">All Categories</option>
-                <?php foreach (CATEGORIES as $cat): ?>
-                    <option value="<?= e($cat) ?>" <?= $category === $cat ? 'selected' : '' ?>><?= e($cat) ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
+        <div class="vault-filter-grid">
+            <div class="filter-field">
+                <label for="filter_category">Category</label>
+                <select id="filter_category" name="category" class="form-control" data-auto-submit>
+                    <option value="">All Categories</option>
+                    <?php foreach (CATEGORIES as $cat): ?>
+                        <option value="<?= e($cat) ?>" <?= $category === $cat ? 'selected' : '' ?>><?= e($cat) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
 
-        <div class="filter-field">
-            <label for="filter_classification">Classification</label>
-            <select id="filter_classification" name="classification" class="form-control" data-auto-submit>
-                <option value="">All Tiers</option>
-                <?php foreach (CLASSIFICATIONS as $cls): ?>
-                    <option value="<?= e($cls) ?>" <?= $classification === $cls ? 'selected' : '' ?>><?= e($cls) ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
+            <div class="filter-field">
+                <label for="filter_classification">Classification</label>
+                <select id="filter_classification" name="classification" class="form-control" data-auto-submit>
+                    <option value="">All Tiers</option>
+                    <?php foreach (CLASSIFICATIONS as $cls): ?>
+                        <option value="<?= e($cls) ?>" <?= $classification === $cls ? 'selected' : '' ?>><?= e($cls) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
 
-        <div class="filter-field">
-            <label for="filter_department">Department</label>
-            <select id="filter_department" name="department_id" class="form-control" data-auto-submit>
-                <option value="0">All Departments</option>
-                <?php foreach ($departments as $dept): ?>
-                    <option value="<?= e($dept['department_id']) ?>" <?= $departmentId === (int) $dept['department_id'] ? 'selected' : '' ?>>
-                        <?= e($dept['department_code'] . ' — ' . $dept['department_name']) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </div>
+            <div class="filter-field">
+                <label for="filter_department">Department</label>
+                <select id="filter_department" name="department_id" class="form-control" data-auto-submit>
+                    <option value="0">All Departments</option>
+                    <?php foreach ($departments as $dept): ?>
+                        <option value="<?= e($dept['department_id']) ?>" <?= $departmentId === (int) $dept['department_id'] ? 'selected' : '' ?>>
+                            <?= e($dept['department_code'] . ' — ' . $dept['department_name']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
 
-        <div class="filter-field">
-            <label for="filter_file_type">File Type</label>
-            <select id="filter_file_type" name="file_type" class="form-control" data-auto-submit>
-                <option value="">All File Types</option>
-                <?php foreach (allowed_file_extensions() as $ext): ?>
-                    <option value="<?= e($ext) ?>" <?= $fileType === $ext ? 'selected' : '' ?>>.<?= e(strtoupper($ext)) ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
+            <div class="filter-field">
+                <label for="filter_file_type">File Type</label>
+                <select id="filter_file_type" name="file_type" class="form-control" data-auto-submit>
+                    <option value="">All File Types</option>
+                    <?php foreach (allowed_file_extensions() as $ext): ?>
+                        <option value="<?= e($ext) ?>" <?= $fileType === $ext ? 'selected' : '' ?>>.<?= e(strtoupper($ext)) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
 
-        <div class="filter-field">
-            <label for="filter_status">Status</label>
-            <select id="filter_status" name="status" class="form-control" data-auto-submit>
-                <?php foreach ($allowedStatuses as $st): ?>
-                    <option value="<?= e($st) ?>" <?= $statusFilter === $st ? 'selected' : '' ?>><?= e($st) ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-
-        <div class="btn-row">
-            <button type="submit" class="btn btn-primary btn-sm"><?= svg_icon('search', 'icon-xs') ?> Apply</button>
-            <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Reset</a>
-            <button type="button" class="btn btn-secondary btn-sm" id="saveVaultFilterBtn" data-save-filter-key="securedocs_vault_saved_filters">
-                Save Filter
-            </button>
+            <div class="filter-field">
+                <label for="filter_status">Status</label>
+                <select id="filter_status" name="status" class="form-control" data-auto-submit>
+                    <?php foreach ($allowedStatuses as $st): ?>
+                        <option value="<?= e($st) ?>" <?= $statusFilter === $st ? 'selected' : '' ?>><?= e($st) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
         </div>
     </form>
 
@@ -301,20 +351,20 @@ include APP_ROOT . '/includes/header.php';
     <?php endif; ?>
 
     <?php if ($tab === 'authorized' || in_array($currentUser['role'], ['System Administrator', 'Auditor'], true)): ?>
-        <div class="table-toolbar" style="justify-content:space-between;align-items:center;">
-            <div class="text-xs text-muted" aria-live="polite">
+        <div class="table-toolbar vault-toolbar">
+            <div class="vault-result-summary text-xs text-muted" aria-live="polite">
                 <?php if ($totalAuth > 0): ?>
                     Showing <strong class="mono"><?= e($offset + 1) ?>–<?= e(min($offset + $perPage, $totalAuth)) ?></strong> of <strong class="mono"><?= e($totalAuth) ?></strong> authorized documents
                 <?php else: ?>
-                    0 documents found
+                    <strong>0</strong> documents found
                 <?php endif; ?>
             </div>
-            <div class="btn-row">
-                <form method="get" action="<?= e(app_url('documents/index.php')) ?>" class="btn-row">
+            <div class="vault-toolbar-controls">
+                <form method="get" action="<?= e(app_url('documents/index.php')) ?>" class="vault-rows-form">
                     <?php foreach ($baseQuery as $k => $v): if ($k === 'per_page' || $k === 'page') continue; ?>
                         <input type="hidden" name="<?= e($k) ?>" value="<?= e($v) ?>">
                     <?php endforeach; ?>
-                    <label for="vault_per_page" class="text-xs text-muted">Rows:</label>
+                    <label for="vault_per_page" class="text-xs text-muted">Rows per page</label>
                     <select id="vault_per_page" name="per_page" class="form-select form-select-sm" data-auto-submit>
                         <?php foreach ([25, 50, 100] as $pp): ?>
                             <option value="<?= e($pp) ?>" <?= $perPage === $pp ? 'selected' : '' ?>><?= e($pp) ?></option>
@@ -368,12 +418,18 @@ include APP_ROOT . '/includes/header.php';
                     <?php if (empty($pagedAuthorized)): ?>
                         <tr>
                             <td colspan="10" class="empty-cell">
-                                <div class="empty-panel">
-                                    <p>No authorized documents matched your filter criteria.</p>
+                                <div class="empty-panel empty-panel--vault">
+                                    <div class="empty-panel-icon" aria-hidden="true">
+                                        <?= svg_icon('search', 'icon-md') ?>
+                                    </div>
+                                    <h3 class="empty-panel-title">No authorized documents matched your filter criteria</h3>
+                                    <p class="empty-panel-desc">Try clearing active filters, broadening your search terms, or uploading a new record to the vault.</p>
                                     <div class="btn-row">
                                         <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary btn-sm">Reset Filters</a>
                                         <?php if ($currentUser['role'] !== 'Auditor'): ?>
-                                            <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn btn-primary btn-sm">Upload Document</a>
+                                            <a href="<?= e(app_url('documents/upload.php')) ?>" class="btn btn-primary btn-sm">
+                                                <?= svg_icon('upload', 'icon-xs') ?> Upload Document
+                                            </a>
                                         <?php endif; ?>
                                     </div>
                                 </div>

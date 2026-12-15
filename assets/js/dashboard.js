@@ -192,7 +192,7 @@
         });
         tableWrap.appendChild(buildDataTable(tblHeaders, tblRows));
 
-        if (!ts.has_data) {
+        if (!ts || !ts.has_data) {
             renderEmptyChart(stage, 'No failed logins or unauthorized attempts in this window.', 'Zero security rejections recorded.');
             return;
         }
@@ -701,8 +701,9 @@
     }
 
     function initLazyCharts() {
+        const tsStage = document.getElementById('chartTimeseriesStage');
         const grid = document.getElementById('chartsGrid');
-        if (!grid) return;
+        if (!tsStage && !grid) return;
 
         if ('IntersectionObserver' in window) {
             const obs = new IntersectionObserver((entries) => {
@@ -711,7 +712,8 @@
                     loadCharts(state.chartRange);
                 }
             }, { rootMargin: '120px' });
-            obs.observe(grid);
+            if (tsStage) obs.observe(tsStage);
+            if (grid) obs.observe(grid);
         } else {
             loadCharts(state.chartRange);
         }
@@ -756,68 +758,100 @@
     }
 
     // -------------------------------------------------------------------------
-    // Security Events Live Feed
+    // Security Events Live Table
     // -------------------------------------------------------------------------
+    function renderEventsState(feed, kind, message, onRetry) {
+        clearNode(feed);
+        const tr = el('tr');
+        const td = el('td', { colspan: '6', class: 'events-state-cell' });
+        const box = el('div', { class: 'events-state-box' });
+        if (kind === 'loading') {
+            box.appendChild(el('span', { class: 'events-spinner', 'aria-hidden': 'true' }));
+        }
+        box.appendChild(el('p', null, message));
+        if (kind === 'error' && typeof onRetry === 'function') {
+            const retryBtn = el('button', { type: 'button', class: 'btn btn-secondary btn-sm' }, 'Retry');
+            retryBtn.addEventListener('click', onRetry);
+            box.appendChild(retryBtn);
+        }
+        td.appendChild(box);
+        tr.appendChild(td);
+        feed.appendChild(tr);
+    }
+
     function renderEventsFeed(items) {
         const feed = document.getElementById('securityEventsFeed');
         if (!feed) return;
         clearNode(feed);
 
         if (!items || !items.length) {
-            const li = el('li', { class: 'empty-panel' });
-            li.appendChild(el('p', null, 'No security events match this filter.'));
-            feed.appendChild(li);
+            renderEventsState(feed, 'empty', 'No security events match this filter.');
             return;
         }
 
         items.forEach((ev) => {
-            const sev = String(ev.severity || 'INFO').toLowerCase();
-            const li = el('li', { class: `event-row event-row--${sev}` });
+            const tr = el('tr');
+            const sevUpper = String(ev.severity || 'INFO').toUpperCase();
+            const sevPillClass = sevUpper === 'CRITICAL'
+                ? 'badge-critical'
+                : (sevUpper === 'WARNING' ? 'badge-elevated' : 'badge-healthy');
 
-            const top = el('div', { class: 'event-row-top' });
-            const badgeClass = ev.severity === 'CRITICAL' ? 'badge-compromised' : (ev.severity === 'WARNING' ? 'badge-warning' : 'badge-verified');
-            top.appendChild(el('span', { class: `badge ${badgeClass}` }, ev.severity));
-            top.appendChild(el('span', { class: 'event-action mono' }, ev.action));
-            top.appendChild(el('span', { class: 'event-time', title: ev.timestamp }, ev.timestamp_rel));
-            li.appendChild(top);
+            const tdSev = el('td');
+            tdSev.appendChild(el('span', { class: `badge-pill ${sevPillClass}` }, sevUpper));
+            tr.appendChild(tdSev);
 
-            const meta = el('div', { class: 'event-row-meta' });
-            const actorSpan = el('span');
-            actorSpan.appendChild(document.createTextNode('Actor: '));
-            actorSpan.appendChild(el('strong', { class: 'mono' }, ev.actor));
-            meta.appendChild(actorSpan);
+            const tdEvent = el('td');
+            tdEvent.appendChild(el('span', { class: 'mono' }, ev.action));
+            tr.appendChild(tdEvent);
 
-            const resSpan = el('span');
-            resSpan.appendChild(document.createTextNode('Resource: '));
+            const tdActor = el('td');
+            tdActor.appendChild(el('span', { class: 'mono' }, ev.actor));
+            tr.appendChild(tdActor);
+
+            const tdRes = el('td');
             if (ev.resource_url) {
-                resSpan.appendChild(el('a', { href: ev.resource_url, class: 'mono' }, ev.resource));
+                tdRes.appendChild(el('a', { href: ev.resource_url, class: 'mono' }, ev.resource));
             } else {
-                resSpan.appendChild(el('span', { class: 'mono' }, ev.resource));
+                tdRes.appendChild(el('span', { class: 'mono' }, ev.resource));
             }
-            meta.appendChild(resSpan);
+            tr.appendChild(tdRes);
 
-            const resultSpan = el('span');
-            resultSpan.appendChild(document.createTextNode('Result: '));
-            resultSpan.appendChild(el('strong', null, ev.result));
-            meta.appendChild(resultSpan);
+            const resLabel = String(ev.result || 'Allowed');
+            const resPillClass = ['Tampered', 'Failed', 'Blocked'].includes(resLabel)
+                ? (resLabel === 'Tampered' ? 'badge-critical' : 'badge-elevated')
+                : (resLabel === 'Revoked' ? 'badge-neutral' : 'badge-healthy');
+            const tdResult = el('td');
+            tdResult.appendChild(el('span', { class: `badge-pill ${resPillClass}` }, resLabel));
+            tr.appendChild(tdResult);
 
-            li.appendChild(meta);
-            feed.appendChild(li);
+            const tdTime = el('td');
+            tdTime.appendChild(el('span', { title: ev.timestamp || '' }, ev.timestamp_rel || ''));
+            tr.appendChild(tdTime);
+
+            feed.appendChild(tr);
         });
     }
 
-    async function fetchEvents(filter) {
+    async function fetchEvents(filter, showLoading = true) {
         if (!EVENTS_URL) return;
+        const feed = document.getElementById('securityEventsFeed');
         state.eventFilter = filter || state.eventFilter;
+        if (feed && showLoading) {
+            renderEventsState(feed, 'loading', 'Loading security events...');
+        }
         try {
             const resp = await fetch(`${EVENTS_URL}?filter=${encodeURIComponent(state.eventFilter)}&limit=10`, {
                 headers: { Accept: 'application/json' },
             });
             const data = await resp.json();
-            if (resp.ok && data.ok) {
-                renderEventsFeed(data.events.items);
+            if (!resp.ok || !data.ok) {
+                throw new Error(data.error || 'Unable to load security events.');
             }
+            renderEventsFeed(data.events && data.events.items ? data.events.items : []);
         } catch (_err) {
+            if (feed) {
+                renderEventsState(feed, 'error', 'Unable to load security events.', () => fetchEvents(state.eventFilter, true));
+            }
             showToast('Could not refresh security events.');
         }
     }
@@ -831,18 +865,18 @@
                     b.classList.toggle('is-active', active);
                     b.setAttribute('aria-pressed', active ? 'true' : 'false');
                 });
-                fetchEvents(f);
+                fetchEvents(f, true);
             });
         });
 
         const refreshBtn = document.getElementById('refreshEventsBtn');
         if (refreshBtn) {
-            refreshBtn.addEventListener('click', () => fetchEvents(state.eventFilter));
+            refreshBtn.addEventListener('click', () => fetchEvents(state.eventFilter, true));
         }
 
         setInterval(() => {
             if (!document.hidden) {
-                fetchEvents(state.eventFilter);
+                fetchEvents(state.eventFilter, false);
             }
         }, 45000);
     }

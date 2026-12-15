@@ -26,6 +26,7 @@ $departments = fetch_departments($pdo);
 $usersList = fetch_assignable_users($pdo, true);
 
 $errors = [];
+$fieldErrors = [];
 $form = [
     'title'          => '',
     'description'    => '',
@@ -48,22 +49,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $form['classification'] = (string) ($_POST['classification'] ?? '');
 
     if ($form['title'] === '' || mb_strlen($form['title']) < 3 || mb_strlen($form['title']) > 180) {
-        $errors[] = 'Document title must be between 3 and 180 characters.';
+        $fieldErrors['title'] = 'Document title must be between 3 and 180 characters.';
+        $errors[] = $fieldErrors['title'];
     }
     if ($form['description'] === '' || mb_strlen($form['description']) > 3000) {
-        $errors[] = 'Please provide a document description (max 3,000 characters).';
+        $fieldErrors['description'] = 'Please provide a document description (max 3,000 characters).';
+        $errors[] = $fieldErrors['description'];
     }
     if (!in_array($form['category'], CATEGORIES, true)) {
-        $errors[] = 'Invalid document category selected.';
+        $fieldErrors['category'] = 'Invalid document category selected.';
+        $errors[] = $fieldErrors['category'];
     }
     if (!in_array($form['classification'], CLASSIFICATIONS, true)) {
-        $errors[] = 'Invalid document classification selected.';
+        $fieldErrors['classification'] = 'Invalid document classification selected.';
+        $errors[] = $fieldErrors['classification'];
     }
 
     $deptChk = $pdo->prepare('SELECT department_id FROM departments WHERE department_id = :id LIMIT 1');
     $deptChk->execute([':id' => $form['department_id']]);
     if (!$deptChk->fetchColumn()) {
-        $errors[] = 'Selected department does not exist.';
+        $fieldErrors['department_id'] = 'Selected department does not exist.';
+        $errors[] = $fieldErrors['department_id'];
     }
 
     $ownerChk = $pdo->prepare('SELECT user_id FROM users WHERE user_id = :id AND account_status != "Inactive" LIMIT 1');
@@ -88,7 +94,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (int) $currentUser['user_id'],
             (string) $currentUser['username']
         );
-        $errors[] = 'Your role is not authorized to upload documents with the selected department or classification level.';
+        $scopeErr = 'Your role is not authorized to upload documents with the selected department or classification level.';
+        $fieldErrors['classification'] = $fieldErrors['classification'] ?? $scopeErr;
+        $errors[] = $scopeErr;
     }
 
     if (!in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Department Manager'], true)) {
@@ -97,11 +105,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (empty($errors)) {
         if (!isset($_FILES['document_file'])) {
-            $errors[] = 'Please select a file to attach.';
+            $fieldErrors['document_file'] = 'Please select a file to attach.';
+            $errors[] = $fieldErrors['document_file'];
         } else {
             $uploadResult = validate_and_store_upload($_FILES['document_file']);
             if (!$uploadResult['ok']) {
-                $errors[] = $uploadResult['error'] ?? 'File validation failed.';
+                $fileErr = $uploadResult['error'] ?? 'File validation failed.';
+                $fieldErrors['document_file'] = $fileErr;
+                $errors[] = $fileErr;
                 audit_log(
                     $pdo,
                     'DOC_UPLOAD_REJECTED',
@@ -128,11 +139,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$titleLen = mb_strlen($form['title']);
+$descLen  = mb_strlen($form['description']);
+$formatGroups = [
+    ['label' => 'Documents',     'exts' => 'PDF, DOC, DOCX, ODT, RTF'],
+    ['label' => 'Spreadsheets',  'exts' => 'XLSX, XLS, ODS, CSV, TSV, JSON'],
+    ['label' => 'Presentations', 'exts' => 'PPTX, PPT, ODP'],
+    ['label' => 'Text & Logs',   'exts' => 'TXT, MD, LOG'],
+    ['label' => 'Images',        'exts' => 'PNG, JPG, GIF, WEBP, BMP, TIFF'],
+    ['label' => 'Archives',      'exts' => 'ZIP, 7Z, RAR, GZ, TAR, MSG'],
+];
+
 include APP_ROOT . '/includes/header.php';
 ?>
 
-<div class="grid-main-side">
-    <section class="card">
+<div class="grid-main-side upload-layout">
+    <section class="card card-brand-top">
         <div class="card-header">
             <div>
                 <h2 class="card-title">Document Submission Form</h2>
@@ -153,123 +175,294 @@ include APP_ROOT . '/includes/header.php';
             </div>
         <?php endif; ?>
 
-        <form method="post" action="<?= e(app_url('documents/upload.php')) ?>" enctype="multipart/form-data">
+        <form method="post" action="<?= e(app_url('documents/upload.php')) ?>" enctype="multipart/form-data" class="upload-form" data-upload-form novalidate>
             <?= csrf_field() ?>
             <input type="hidden" name="MAX_FILE_SIZE" value="<?= e(MAX_UPLOAD_BYTES) ?>">
 
-            <div class="form-grid">
-                <div class="form-group form-group-full">
-                    <label class="form-label" for="title">Document Title <span class="required-mark">*</span></label>
-                    <input type="text" id="title" name="title" class="form-control" maxlength="180" value="<?= e($form['title']) ?>" required placeholder="e.g., Q1 Vendor Risk Assessment Report">
-                </div>
+            <!-- Section 1: Details -->
+            <fieldset class="upload-section">
+                <legend class="upload-section-header">
+                    <span class="upload-section-num" aria-hidden="true">1</span>
+                    <span class="upload-section-title">Details</span>
+                </legend>
 
-                <div class="form-group form-group-full">
-                    <label class="form-label" for="description">Description &amp; Handling Summary <span class="required-mark">*</span></label>
-                    <textarea id="description" name="description" class="form-control" maxlength="3000" required placeholder="Describe the document's scope, purpose, and handling notes..."><?= e($form['description']) ?></textarea>
-                </div>
+                <div class="form-grid">
+                    <div class="form-group form-group-full">
+                        <label class="form-label" for="title">Document Title <span class="required-mark">*</span></label>
+                        <input type="text"
+                               id="title"
+                               name="title"
+                               class="form-control<?= isset($fieldErrors['title']) ? ' is-invalid' : '' ?>"
+                               maxlength="180"
+                               value="<?= e($form['title']) ?>"
+                               required
+                               aria-invalid="<?= isset($fieldErrors['title']) ? 'true' : 'false' ?>"
+                               aria-describedby="title-hint title-counter<?= isset($fieldErrors['title']) ? ' title-error' : '' ?>"
+                               placeholder="e.g., Q1 Vendor Risk Assessment Report">
+                        <div class="field-meta-row">
+                            <span id="title-hint" class="form-hint">3&ndash;180 characters. Use a clear, searchable document title.</span>
+                            <span id="title-counter" class="char-counter" data-char-counter-for="title" data-max="180" aria-live="polite"><?= e((string) $titleLen) ?> / 180</span>
+                        </div>
+                        <div id="title-error" class="form-error" data-field-error="title" role="alert"><?= e($fieldErrors['title'] ?? '') ?></div>
+                    </div>
 
-                <div class="form-group">
-                    <label class="form-label" for="category">Category <span class="required-mark">*</span></label>
-                    <select id="category" name="category" class="form-control" required>
-                        <?php foreach (CATEGORIES as $cat): ?>
-                            <option value="<?= e($cat) ?>" <?= $form['category'] === $cat ? 'selected' : '' ?>><?= e($cat) ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                    <div class="form-group form-group-full mb-0">
+                        <label class="form-label" for="description">Description &amp; Handling Summary <span class="required-mark">*</span></label>
+                        <textarea id="description"
+                                  name="description"
+                                  class="form-control<?= isset($fieldErrors['description']) ? ' is-invalid' : '' ?>"
+                                  maxlength="3000"
+                                  required
+                                  aria-invalid="<?= isset($fieldErrors['description']) ? 'true' : 'false' ?>"
+                                  aria-describedby="description-hint description-counter<?= isset($fieldErrors['description']) ? ' description-error' : '' ?>"
+                                  placeholder="Describe the document's scope, purpose, and handling notes..."><?= e($form['description']) ?></textarea>
+                        <div class="field-meta-row">
+                            <span id="description-hint" class="form-hint">Summarize purpose, audience, and any special handling instructions.</span>
+                            <span id="description-counter" class="char-counter" data-char-counter-for="description" data-max="3000" aria-live="polite"><?= e(number_format($descLen)) ?> / 3,000</span>
+                        </div>
+                        <div id="description-error" class="form-error" data-field-error="description" role="alert"><?= e($fieldErrors['description'] ?? '') ?></div>
+                    </div>
                 </div>
+            </fieldset>
 
-                <div class="form-group">
-                    <label class="form-label" for="classification">Security Classification <span class="required-mark">*</span></label>
-                    <select id="classification" name="classification" class="form-control" required>
-                        <?php foreach ($allowedClasses as $cls): ?>
-                            <option value="<?= e($cls) ?>" <?= $form['classification'] === $cls ? 'selected' : '' ?>><?= e($cls) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                    <?php if ($currentUser['role'] === 'Employee'): ?>
-                        <p class="form-hint">Employees may upload Public or Internal documents only.</p>
-                    <?php endif; ?>
-                </div>
+            <!-- Section 2: Classification & Ownership -->
+            <fieldset class="upload-section">
+                <legend class="upload-section-header">
+                    <span class="upload-section-num" aria-hidden="true">2</span>
+                    <span class="upload-section-title">Classification &amp; Ownership</span>
+                </legend>
 
-                <div class="form-group">
-                    <label class="form-label" for="department_id">Owning Department <span class="required-mark">*</span></label>
-                    <?php if ($canChooseAnyDept): ?>
-                        <select id="department_id" name="department_id" class="form-control" required>
-                            <?php foreach ($departments as $dept): ?>
-                                <option value="<?= e($dept['department_id']) ?>" <?= $form['department_id'] === (int) $dept['department_id'] ? 'selected' : '' ?>>
-                                    <?= e($dept['department_code'] . ' — ' . $dept['department_name']) ?>
-                                </option>
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="category">Category <span class="required-mark">*</span></label>
+                        <select id="category"
+                                name="category"
+                                class="form-control<?= isset($fieldErrors['category']) ? ' is-invalid' : '' ?>"
+                                aria-invalid="<?= isset($fieldErrors['category']) ? 'true' : 'false' ?>"
+                                aria-describedby="<?= isset($fieldErrors['category']) ? 'category-error' : '' ?>"
+                                required>
+                            <?php foreach (CATEGORIES as $cat): ?>
+                                <option value="<?= e($cat) ?>" <?= $form['category'] === $cat ? 'selected' : '' ?>><?= e($cat) ?></option>
                             <?php endforeach; ?>
                         </select>
-                    <?php else: ?>
-                        <input type="text" class="form-control" value="<?= e($currentUser['department_code'] . ' — ' . $currentUser['department_name']) ?>" readonly disabled>
-                        <input type="hidden" name="department_id" value="<?= e($currentUser['department_id']) ?>">
-                        <p class="form-hint">Scoped to your assigned department.</p>
-                    <?php endif; ?>
-                </div>
+                        <div id="category-error" class="form-error" data-field-error="category" role="alert"><?= e($fieldErrors['category'] ?? '') ?></div>
+                    </div>
 
-                <div class="form-group">
-                    <label class="form-label" for="owner_user_id">Document Owner</label>
-                    <?php if (in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Department Manager'], true)): ?>
-                        <select id="owner_user_id" name="owner_user_id" class="form-control">
-                            <?php foreach ($usersList as $u): ?>
-                                <option value="<?= e($u['user_id']) ?>" <?= $form['owner_user_id'] === (int) $u['user_id'] ? 'selected' : '' ?>>
-                                    <?= e($u['full_name'] . ' (' . $u['username'] . ' — ' . $u['role'] . ')') ?>
-                                </option>
+                    <div class="form-group">
+                        <label class="form-label" for="classification">Security Classification <span class="required-mark">*</span></label>
+                        <select id="classification"
+                                name="classification"
+                                class="form-control<?= isset($fieldErrors['classification']) ? ' is-invalid' : '' ?>"
+                                aria-invalid="<?= isset($fieldErrors['classification']) ? 'true' : 'false' ?>"
+                                aria-describedby="<?= $currentUser['role'] === 'Employee' ? 'classification-hint ' : '' ?><?= isset($fieldErrors['classification']) ? 'classification-error' : '' ?>"
+                                required>
+                            <?php foreach ($allowedClasses as $cls): ?>
+                                <option value="<?= e($cls) ?>" <?= $form['classification'] === $cls ? 'selected' : '' ?>><?= e($cls) ?></option>
                             <?php endforeach; ?>
                         </select>
-                    <?php else: ?>
-                        <input type="text" class="form-control" value="<?= e($currentUser['full_name'] . ' (' . $currentUser['username'] . ')') ?>" readonly disabled>
-                        <input type="hidden" name="owner_user_id" value="<?= e($currentUser['user_id']) ?>">
-                    <?php endif; ?>
-                </div>
+                        <?php if ($currentUser['role'] === 'Employee'): ?>
+                            <p id="classification-hint" class="form-hint">Employees may upload Public or Internal documents only.</p>
+                        <?php endif; ?>
+                        <div id="classification-error" class="form-error" data-field-error="classification" role="alert"><?= e($fieldErrors['classification'] ?? '') ?></div>
+                    </div>
 
-                <div class="form-group form-group-full">
+                    <div class="form-group mb-0">
+                        <label class="form-label" for="department_id">Owning Department <span class="required-mark">*</span></label>
+                        <?php if ($canChooseAnyDept): ?>
+                            <select id="department_id"
+                                    name="department_id"
+                                    class="form-control<?= isset($fieldErrors['department_id']) ? ' is-invalid' : '' ?>"
+                                    aria-invalid="<?= isset($fieldErrors['department_id']) ? 'true' : 'false' ?>"
+                                    aria-describedby="<?= isset($fieldErrors['department_id']) ? 'department-error' : '' ?>"
+                                    required>
+                                <?php foreach ($departments as $dept): ?>
+                                    <option value="<?= e($dept['department_id']) ?>" <?= $form['department_id'] === (int) $dept['department_id'] ? 'selected' : '' ?>>
+                                        <?= e($dept['department_code'] . ' — ' . $dept['department_name']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        <?php else: ?>
+                            <input type="text" id="department_id_display" class="form-control" value="<?= e($currentUser['department_code'] . ' — ' . $currentUser['department_name']) ?>" readonly disabled>
+                            <input type="hidden" name="department_id" value="<?= e($currentUser['department_id']) ?>">
+                            <p class="form-hint">Scoped to your assigned department.</p>
+                        <?php endif; ?>
+                        <div id="department-error" class="form-error" data-field-error="department_id" role="alert"><?= e($fieldErrors['department_id'] ?? '') ?></div>
+                    </div>
+
+                    <div class="form-group mb-0">
+                        <label class="form-label" for="owner_user_id">Document Owner</label>
+                        <?php if (in_array($currentUser['role'], ['System Administrator', 'Document Officer', 'Department Manager'], true)): ?>
+                            <select id="owner_user_id"
+                                    name="owner_user_id"
+                                    class="form-control<?= isset($fieldErrors['owner_user_id']) ? ' is-invalid' : '' ?>">
+                                <?php foreach ($usersList as $u): ?>
+                                    <option value="<?= e($u['user_id']) ?>" <?= $form['owner_user_id'] === (int) $u['user_id'] ? 'selected' : '' ?>>
+                                        <?= e($u['full_name'] . ' (' . $u['username'] . ' — ' . $u['role'] . ')') ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        <?php else: ?>
+                            <input type="text" id="owner_user_id_display" class="form-control" value="<?= e($currentUser['full_name'] . ' (' . $currentUser['username'] . ')') ?>" readonly disabled>
+                            <input type="hidden" name="owner_user_id" value="<?= e($currentUser['user_id']) ?>">
+                        <?php endif; ?>
+                        <div id="owner-error" class="form-error" data-field-error="owner_user_id" role="alert"><?= e($fieldErrors['owner_user_id'] ?? '') ?></div>
+                    </div>
+                </div>
+            </fieldset>
+
+            <!-- Section 3: File -->
+            <fieldset class="upload-section">
+                <legend class="upload-section-header">
+                    <span class="upload-section-num" aria-hidden="true">3</span>
+                    <span class="upload-section-title">File</span>
+                </legend>
+
+                <div class="form-group form-group-full mb-0">
                     <label class="form-label" for="document_file">File Attachment <span class="required-mark">*</span></label>
-                    <div class="dropzone" data-dropzone>
-                        <div class="dropzone-title">Drag &amp; drop a file here, or choose from your computer</div>
-                        <div class="dropzone-info">Allowed formats: <?= e(allowed_formats_summary()) ?> &middot; Maximum size: 10 MB</div>
+                    <div class="dropzone<?= isset($fieldErrors['document_file']) ? ' is-invalid' : '' ?>"
+                         data-dropzone
+                         role="button"
+                         tabindex="0"
+                         aria-label="Choose a file or drag and drop it here. Maximum size 10 MB."
+                         aria-describedby="dropzone-formats file-error">
                         <input type="file"
                                id="document_file"
                                name="document_file"
-                               class="form-control"
+                               class="visually-hidden-input"
                                accept="<?= e(allowed_accept_attribute()) ?>"
                                data-allowed-extensions="<?= e(implode(',', allowed_file_extensions())) ?>"
                                data-validate-upload
                                required>
-                        <div class="dropzone-file-name" data-file-name></div>
-                        <div class="form-error" data-file-error></div>
+
+                        <div class="dropzone-prompt" data-dropzone-prompt>
+                            <div class="dropzone-icon-wrap" aria-hidden="true">
+                                <?= svg_icon('upload', 'icon-md') ?>
+                            </div>
+                            <div class="dropzone-title">Drag &amp; drop your file here, or <span class="dropzone-browse-link">browse computer</span></div>
+                            <p class="dropzone-info">Maximum file size: <strong>10 MB</strong> &middot; Double extensions (e.g., <code>.php.pdf</code>) are blocked</p>
+                        </div>
+
+                        <div class="dropzone-file-card is-hidden" data-file-card aria-live="polite">
+                            <div class="dropzone-file-icon" aria-hidden="true">
+                                <?= svg_icon('file', 'icon-md') ?>
+                            </div>
+                            <div class="dropzone-file-meta">
+                                <div class="dropzone-file-name" data-file-name></div>
+                                <div class="dropzone-file-sub" data-file-meta></div>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm dropzone-remove-btn" data-file-remove aria-label="Remove selected file">
+                                <?= svg_icon('trash', 'icon-xs') ?>
+                                <span>Remove</span>
+                            </button>
+                        </div>
                     </div>
+
+                    <div id="file-error" class="form-error" data-file-error role="alert"><?= e($fieldErrors['document_file'] ?? '') ?></div>
+
+                    <div id="dropzone-formats" class="format-chips-wrap" aria-label="Allowed file formats">
+                        <span class="format-chips-label">Allowed formats:</span>
+                        <div class="format-chips">
+                            <?php foreach ($formatGroups as $grp): ?>
+                                <span class="format-chip" title="<?= e($grp['label'] . ': ' . $grp['exts']) ?>">
+                                    <strong><?= e($grp['label']) ?>:</strong> <?= e($grp['exts']) ?>
+                                </span>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                </div>
+            </fieldset>
+
+            <div class="upload-progress is-hidden" data-upload-progress role="status" aria-live="polite">
+                <div class="upload-progress-header">
+                    <span class="upload-spinner" aria-hidden="true"></span>
+                    <span class="upload-progress-text">Validating MIME type, computing SHA-256 baseline, and storing securely&hellip;</span>
+                </div>
+                <div class="upload-progress-track">
+                    <div class="upload-progress-bar"></div>
                 </div>
             </div>
 
-            <div class="btn-row">
-                <button type="submit" class="btn btn-primary">
-                    <?= svg_icon('upload', 'icon-xs') ?> Validate, Hash &amp; Upload
+            <div class="btn-row upload-actions">
+                <button type="submit" class="btn btn-primary" data-submit-btn>
+                    <?= svg_icon('upload', 'icon-xs') ?>
+                    <span data-submit-label>Validate, Hash &amp; Upload</span>
                 </button>
                 <a href="<?= e(app_url('documents/index.php')) ?>" class="btn btn-secondary">Cancel</a>
             </div>
         </form>
     </section>
 
-    <aside>
-        <section class="card">
-            <h2 class="card-title mb-2">Upload Security Pipeline</h2>
-            <p class="text-sm text-muted">Every submitted file passes 6 mandatory controls before storage:</p>
-            <ul class="auth-features text-sm">
-                <li><?= svg_icon('check', 'icon-xs') ?><span>Size verification (&le; 10 MB server-side)</span></li>
-                <li><?= svg_icon('check', 'icon-xs') ?><span>Allowlist &amp; double-extension blocking</span></li>
-                <li><?= svg_icon('check', 'icon-xs') ?><span>True server-side MIME &amp; content-type inspection</span></li>
-                <li><?= svg_icon('check', 'icon-xs') ?><span>Binary magic-byte signature validation</span></li>
-                <li><?= svg_icon('check', 'icon-xs') ?><span>Randomized non-executable server storage</span></li>
-                <li><?= svg_icon('check', 'icon-xs') ?><span>Baseline SHA-256 cryptographic hash recorded</span></li>
-            </ul>
+    <aside class="upload-guides-sticky" aria-label="Security Pipeline and Classification Guides">
+        <section class="card card-brand-top">
+            <h2 class="card-title mb-1">Upload Security Pipeline</h2>
+            <p class="guide-lead">Every submitted file passes 6 mandatory controls before storage:</p>
+            <ol class="security-timeline">
+                <li class="security-timeline-item">
+                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('alert', 'icon-xs') ?></span>
+                    <div class="security-timeline-body">
+                        <div class="security-timeline-title">Size Verification</div>
+                        <div class="security-timeline-desc">Enforces &le; 10 MB limit server-side.</div>
+                    </div>
+                </li>
+                <li class="security-timeline-item">
+                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('shield', 'icon-xs') ?></span>
+                    <div class="security-timeline-body">
+                        <div class="security-timeline-title">Allowlist &amp; Extension Check</div>
+                        <div class="security-timeline-desc">Blocks unapproved types and double extensions.</div>
+                    </div>
+                </li>
+                <li class="security-timeline-item">
+                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('search', 'icon-xs') ?></span>
+                    <div class="security-timeline-body">
+                        <div class="security-timeline-title">True MIME Inspection</div>
+                        <div class="security-timeline-desc">Server-side <code>finfo</code> content-type check.</div>
+                    </div>
+                </li>
+                <li class="security-timeline-item">
+                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('file', 'icon-xs') ?></span>
+                    <div class="security-timeline-body">
+                        <div class="security-timeline-title">Magic-Byte Signature</div>
+                        <div class="security-timeline-desc">Validates binary file header against extension.</div>
+                    </div>
+                </li>
+                <li class="security-timeline-item">
+                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('lock', 'icon-xs') ?></span>
+                    <div class="security-timeline-body">
+                        <div class="security-timeline-title">Protected Storage</div>
+                        <div class="security-timeline-desc">Randomized non-executable <code>.sdoc</code> filename.</div>
+                    </div>
+                </li>
+                <li class="security-timeline-item">
+                    <span class="security-timeline-icon" aria-hidden="true"><?= svg_icon('key', 'icon-xs') ?></span>
+                    <div class="security-timeline-body">
+                        <div class="security-timeline-title">SHA-256 Baseline</div>
+                        <div class="security-timeline-desc">Cryptographic hash recorded for integrity checks.</div>
+                    </div>
+                </li>
+            </ol>
         </section>
 
-        <section class="card">
-            <h2 class="card-title mb-2">4-Tier Classification Guide</h2>
-            <p class="text-sm mb-2"><span class="badge badge-public">Public</span> All authenticated users.</p>
-            <p class="text-sm mb-2"><span class="badge badge-internal">Internal</span> Assigned department personnel only.</p>
-            <p class="text-sm mb-2"><span class="badge badge-confidential">Confidential</span> Dept Managers, authorized Officers &amp; SysAdmins.</p>
-            <p class="text-sm mb-0"><span class="badge badge-restricted">Restricted</span> Explicitly mapped users in <code>document_permissions</code> &amp; SysAdmins.</p>
+        <section class="card card-brand-top">
+            <h2 class="card-title mb-1">4-Tier Classification Guide</h2>
+            <p class="guide-lead">Access is enforced server-side based on the selected tier:</p>
+            <div class="classification-guide-list" data-classification-guide>
+                <div class="classification-tier<?= $form['classification'] === 'Public' ? ' is-active' : '' ?>" data-classification-tier="Public">
+                    <?= render_badge('classification', 'Public') ?>
+                    <p class="classification-tier-desc">All authenticated users.</p>
+                </div>
+                <div class="classification-tier<?= $form['classification'] === 'Internal' ? ' is-active' : '' ?>" data-classification-tier="Internal">
+                    <?= render_badge('classification', 'Internal') ?>
+                    <p class="classification-tier-desc">Assigned department personnel only.</p>
+                </div>
+                <div class="classification-tier<?= $form['classification'] === 'Confidential' ? ' is-active' : '' ?>" data-classification-tier="Confidential">
+                    <?= render_badge('classification', 'Confidential') ?>
+                    <p class="classification-tier-desc">Dept Managers, authorized Officers &amp; SysAdmins.</p>
+                </div>
+                <div class="classification-tier<?= $form['classification'] === 'Restricted' ? ' is-active' : '' ?>" data-classification-tier="Restricted">
+                    <?= render_badge('classification', 'Restricted') ?>
+                    <p class="classification-tier-desc">Only specifically authorized users and SysAdmins.</p>
+                </div>
+            </div>
         </section>
     </aside>
 </div>
