@@ -50,7 +50,7 @@ All passwords are stored exclusively as **BCRYPT (cost=12)** hashes in MariaDB.
 
 | Username | Password | Role | Department | Account Status | Purpose in Testing |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `admin` | `Admin@Secure2026!` | System Administrator | IT | Active | Full oversight, user mgmt, unlock accounts, ACL, reports |
+| `admin` | `HOW` | System Administrator | IT | Active | Full oversight, user mgmt, unlock accounts, ACL, reports |
 | `mgr.finance` | `MgrFin@Secure2026!` | Department Manager | FIN | Active | Finance `Confidential`, Finance delete/archive, NDA (`DOC-2026-0007`) assigned |
 | `mgr.hr` | `MgrHr@Secure2026!` | Department Manager | HR | Active | Cross-dept isolation tests (cannot access/delete Finance docs) |
 | `officer.docs` | `Officer@Secure2026!` | Document Officer | IT | Active | Upload/categorize/version/archive/verify; cannot delete; assigned `DOC-2026-0008` |

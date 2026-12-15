@@ -39,16 +39,33 @@
     }
 
     /**
-     * Mobile sidebar toggle.
+     * Mobile sidebar toggle with backdrop & Escape support.
      */
     function initMobileSidebar() {
         const btn = document.getElementById('mobileMenuBtn');
         const sidebar = document.getElementById('sidebar');
         if (!btn || !sidebar) return;
 
+        let backdrop = document.getElementById('sidebarBackdrop');
+        if (!backdrop) {
+            backdrop = document.createElement('div');
+            backdrop.id = 'sidebarBackdrop';
+            backdrop.className = 'sidebar-backdrop';
+            backdrop.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(backdrop);
+        }
+
+        function setOpen(open) {
+            sidebar.classList.toggle('is-open', open);
+            backdrop.classList.toggle('is-visible', open);
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+
         btn.addEventListener('click', () => {
-            sidebar.classList.toggle('is-open');
+            setOpen(!sidebar.classList.contains('is-open'));
         });
+
+        backdrop.addEventListener('click', () => setOpen(false));
 
         document.addEventListener('click', (ev) => {
             if (
@@ -56,7 +73,13 @@
                 !sidebar.contains(ev.target) &&
                 !btn.contains(ev.target)
             ) {
-                sidebar.classList.remove('is-open');
+                setOpen(false);
+            }
+        });
+
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape' && sidebar.classList.contains('is-open')) {
+                setOpen(false);
             }
         });
     }
@@ -553,9 +576,59 @@
      * Progress bar widths from data-bar-width (avoids inline style attributes for strict CSP).
      */
     function initDataBars() {
-        document.querySelectorAll('[data-bar-width]').forEach((el) => {
+        const bars = document.querySelectorAll('[data-bar-width]');
+        if (!bars.length) return;
+        const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        bars.forEach((el) => {
             const pct = Math.min(100, Math.max(0, Number(el.getAttribute('data-bar-width') || 0)));
-            el.style.width = `${pct}%`;
+            if (reduceMotion) {
+                el.style.width = `${pct}%`;
+                return;
+            }
+            el.style.width = '0%';
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    el.style.width = `${pct}%`;
+                });
+            });
+        });
+    }
+
+    /**
+     * Smoothly count up KPI numbers on load.
+     */
+    function initKpiCountUp() {
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const els = document.querySelectorAll('.kpi-value, .integrity-kpi-value, .sec-kpi-value, .bento-highlight-val');
+        els.forEach((el, idx) => {
+            if (el.classList.contains('kpi-value--neutral')) return;
+            const raw = (el.textContent || '').trim();
+            const match = raw.match(/^(\d[\d,]*)(\s*\/\s*\d[\d,]*|%)?$/);
+            if (!match) return;
+            const target = parseInt(match[1].replace(/,/g, ''), 10);
+            if (!Number.isFinite(target) || target <= 0) return;
+            const suffix = match[2] || '';
+            const hadCommas = match[1].includes(',');
+            const duration = 620;
+            const delay = Math.min(idx * 45, 250);
+
+            el.textContent = `0${suffix}`;
+            setTimeout(() => {
+                const start = performance.now();
+                function tick(now) {
+                    const t = Math.min(1, (now - start) / duration);
+                    const eased = 1 - Math.pow(1 - t, 3);
+                    const current = Math.round(target * eased);
+                    el.textContent = (hadCommas ? current.toLocaleString() : String(current)) + suffix;
+                    if (t < 1) {
+                        requestAnimationFrame(tick);
+                    } else {
+                        el.textContent = raw;
+                    }
+                }
+                requestAnimationFrame(tick);
+            }, delay);
         });
     }
 
@@ -1503,6 +1576,7 @@
         initPasswordStrength();
         initPasswordHelpers();
         initDataBars();
+        initKpiCountUp();
         initSessionTimeoutMonitor();
         initEditTogglePanels();
         initSelectAll();

@@ -260,10 +260,11 @@
         summary.appendChild(statTop);
         stage.appendChild(summary);
 
-        // Size SVG to actual container width so fonts & bars stay crisp
+        // Size SVG to actual container width & available height so fonts & bars stay crisp
         const stageW = stage.clientWidth || 380;
-        const w = Math.max(300, Math.floor(stageW));
-        const h = 204;
+        const w = Math.max(240, Math.floor(stageW));
+        const availH = stage.clientHeight ? Math.max(204, stage.clientHeight - 110) : 204;
+        const h = Math.min(360, availH);
         const padL = 28;
         const padR = 10;
         const padT = 14;
@@ -627,24 +628,30 @@
             const failH = (Number(r.failed || 0) / maxTotal) * chartH;
 
             if (passH > 0) {
-                svg.appendChild(svgEl('rect', {
+                const passRect = svgEl('rect', {
                     x: x.toFixed(1),
                     y: (padT + chartH - passH).toFixed(1),
                     width: barW.toFixed(1),
                     height: passH.toFixed(1),
                     fill: '#009e73',
                     rx: 2,
-                }));
+                    class: 'integrity-bar-rect',
+                });
+                passRect.style.animationDelay = `${Math.min(idx * 30, 360)}ms`;
+                svg.appendChild(passRect);
             }
             if (failH > 0) {
-                svg.appendChild(svgEl('rect', {
+                const failRect = svgEl('rect', {
                     x: x.toFixed(1),
                     y: (padT + chartH - passH - failH).toFixed(1),
                     width: barW.toFixed(1),
                     height: failH.toFixed(1),
                     fill: '#d55e00',
                     rx: 2,
-                }));
+                    class: 'integrity-bar-rect',
+                });
+                failRect.style.animationDelay = `${Math.min(idx * 30 + 60, 420)}ms`;
+                svg.appendChild(failRect);
             }
 
             const hit = svgEl('rect', {
@@ -747,14 +754,24 @@
         });
 
         let resizeTimer = null;
-        window.addEventListener('resize', () => {
+        let lastStageWidth = tsStage ? tsStage.clientWidth : 0;
+        const scheduleChartResize = () => {
             clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => {
                 if (state.chartsCache && state.chartsCache.security_timeseries) {
-                    renderTimeseriesChart(state.chartsCache.security_timeseries);
+                    const nextW = tsStage ? tsStage.clientWidth : 0;
+                    if (!tsStage || Math.abs(nextW - lastStageWidth) > 8) {
+                        lastStageWidth = nextW;
+                        renderTimeseriesChart(state.chartsCache.security_timeseries);
+                    }
                 }
             }, 150);
-        });
+        };
+        window.addEventListener('resize', scheduleChartResize);
+        if (tsStage && 'ResizeObserver' in window) {
+            const ro = new ResizeObserver(scheduleChartResize);
+            ro.observe(tsStage);
+        }
     }
 
     // -------------------------------------------------------------------------
