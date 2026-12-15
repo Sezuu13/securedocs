@@ -124,11 +124,11 @@ $fromSql = 'FROM audit_logs al
             LEFT JOIN documents d ON d.document_id = al.target_document_id
             LEFT JOIN users u ON u.user_id = al.user_id';
 
-// Audited, rate-limited CSV export
+// Audited, rate-limited CSV / XLSX / PDF export
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'export_system_logs') {
     csrf_require_valid();
     if (!$canExport) {
-        audit_log($pdo, 'UNAUTHORIZED_ACCESS_ATTEMPT', 'Blocked unauthorized System Logs CSV export.', 'WARNING');
+        audit_log($pdo, 'UNAUTHORIZED_ACCESS_ATTEMPT', 'Blocked unauthorized System Logs export.', 'WARNING');
         render_access_denied('Export Denied', 'Your role is not permitted to export system logs.');
     }
     $rate = rate_limit_check($pdo, 'export_syslogs:' . (int) $currentUser['user_id'], 10, 60);
@@ -136,6 +136,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'expor
         flash_set('error', 'Export rate limit reached. Please wait a moment.');
         redirect_to('documents/system_logs.php');
     }
+
+    $exportFormat = normalize_export_format((string) ($_POST['export_format'] ?? 'csv'));
 
     $expStmt = $pdo->prepare(
         "SELECT al.*, d.document_code, d.classification, u.full_name AS actor_name
@@ -149,31 +151,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'expor
     audit_log(
         $pdo,
         'REPORT_EXPORTED',
-        sprintf('Exported System Logs CSV (%d rows, scope=%s).', count($expRows), $deptId > 0 ? 'dept #' . $deptId : 'all'),
+        sprintf('Exported System Logs %s (%d rows, scope=%s).', strtoupper($exportFormat), count($expRows), $deptId > 0 ? 'dept #' . $deptId : 'all'),
         'INFO'
     );
 
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="securedocs_system_logs_' . date('Ymd_His') . '.csv"');
-    header('X-Content-Type-Options: nosniff');
-    $out = fopen('php://output', 'w');
-    if ($out !== false) {
-        fputcsv($out, ['Timestamp', 'Actor', 'Document ID', 'Classification', 'Event Type', 'Severity', 'IP', 'Description']);
-        foreach ($expRows as $r) {
-            fputcsv($out, [
-                csv_safe_cell(format_datetime($r['created_at'])),
-                csv_safe_cell($r['username_snapshot'] ?: 'system'),
-                csv_safe_cell($r['document_code'] ?? ''),
-                csv_safe_cell($r['classification'] ?? ''),
-                csv_safe_cell($r['action_type']),
-                csv_safe_cell($r['severity']),
-                csv_safe_cell(mask_ip_address($r['ip_address'] ?? null, (string) $currentUser['role'])),
-                csv_safe_cell($r['description']),
-            ]);
-        }
-        fclose($out);
+    $exportData = [];
+    foreach ($expRows as $r) {
+        $exportData[] = [
+            format_datetime($r['created_at']),
+            $r['username_snapshot'] ?: 'system',
+            $r['document_code'] ?? '',
+            $r['classification'] ?? '',
+            $r['action_type'],
+            $r['severity'],
+            mask_ip_address($r['ip_address'] ?? null, (string) $currentUser['role']),
+            $r['description'],
+        ];
     }
-    exit;
+
+    stream_tabular_export(
+        $exportFormat,
+        'securedocs_system_logs_' . date('Ymd_His'),
+        'SecureDocs — System & Department Activity Logs',
+        sprintf('Scope: %s | Rows: %d', $scopeLabel, count($exportData)),
+        ['Timestamp', 'Actor', 'Document ID', 'Classification', 'Event Type', 'Severity', 'IP', 'Description'],
+        $exportData,
+        [1.4, 1.1, 1.1, 1.0, 1.6, 0.8, 1.1, 2.9]
+    );
 }
 
 $cntStmt = $pdo->prepare("SELECT COUNT(*) {$fromSql} {$whereSql}");
@@ -280,9 +284,16 @@ include APP_ROOT . '/includes/header.php';
                 <form method="post" action="<?= e(app_url('documents/system_logs.php?' . http_build_query($baseQuery))) ?>" class="inline-form">
                     <?= csrf_field() ?>
                     <input type="hidden" name="action" value="export_system_logs">
-                    <button type="submit" class="btn btn-secondary btn-sm">
-                        <?= svg_icon('download', 'icon-xs') ?> Export CSV
-                    </button>
+                    <div class="btn-row" style="gap:6px;flex-wrap:nowrap;">
+                        <select name="export_format" class="form-control" aria-label="Export format" style="width:auto;min-width:110px;height:32px;padding:4px 8px;font-size:12px;">
+                            <option value="csv">CSV (.csv)</option>
+                            <option value="xlsx">Excel (.xlsx)</option>
+                            <option value="pdf">PDF (.pdf)</option>
+                        </select>
+                        <button type="submit" class="btn btn-secondary btn-sm">
+                            <?= svg_icon('download', 'icon-xs') ?> Export
+                        </button>
+                    </div>
                 </form>
             <?php endif; ?>
         </div>

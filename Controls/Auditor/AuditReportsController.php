@@ -28,9 +28,10 @@ if (!in_array($severity, TABLE_AUDIT_SEVERITIES, true)) {
     $severity = '';
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'export_csv') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['action'] ?? ''), ['export_csv', 'export_report'], true)) {
     csrf_require_valid();
-    stream_audit_csv_export($pdo, $dateFrom, $dateTo, $severity, !$canTrackAuth);
+    $exportFormat = normalize_export_format((string) ($_POST['export_format'] ?? 'csv'));
+    stream_audit_report_export($pdo, $dateFrom, $dateTo, $severity, !$canTrackAuth, $exportFormat);
 }
 
 $params = [
@@ -113,7 +114,7 @@ $classStats = $pdo->query(
 )->fetchAll();
 
 $pageTitle = 'Audit & Document Access Reports';
-$pageSubtitle = 'Executive summaries, printable incident reports, and formula-safe CSV exports.';
+$pageSubtitle = 'Executive summaries, printable incident reports, and CSV, XLSX, or PDF exports.';
 $activeNav = 'reports';
 
 include APP_ROOT . '/includes/header.php';
@@ -132,7 +133,7 @@ include APP_ROOT . '/includes/header.php';
     <div class="card-header">
         <div>
             <h2 class="card-title">Report Parameters &amp; Export</h2>
-            <p class="card-subtitle">Filter the reporting window, print cleanly to PDF, or export a sanitized CSV dataset.</p>
+            <p class="card-subtitle">Filter the reporting window, print cleanly to PDF, or export in CSV, XLSX, or PDF format.</p>
         </div>
         <div class="btn-row">
             <button type="button" class="btn btn-secondary btn-sm" data-print-page>
@@ -140,13 +141,20 @@ include APP_ROOT . '/includes/header.php';
             </button>
             <form method="post" action="<?= e(app_url('admin/reports.php')) ?>" class="inline-form">
                 <?= csrf_field() ?>
-                <input type="hidden" name="action" value="export_csv">
+                <input type="hidden" name="action" value="export_report">
                 <input type="hidden" name="date_from" value="<?= e($dateFrom) ?>">
                 <input type="hidden" name="date_to" value="<?= e($dateTo) ?>">
                 <input type="hidden" name="severity" value="<?= e($severity) ?>">
-                <button type="submit" class="btn btn-primary btn-sm">
-                    <?= svg_icon('download', 'icon-xs') ?> Export CSV
-                </button>
+                <div class="btn-row" style="gap:6px;flex-wrap:nowrap;">
+                    <select name="export_format" class="form-control" aria-label="Export format" style="width:auto;min-width:110px;height:32px;padding:4px 8px;font-size:12px;">
+                        <option value="csv">CSV (.csv)</option>
+                        <option value="xlsx">Excel (.xlsx)</option>
+                        <option value="pdf">PDF (.pdf)</option>
+                    </select>
+                    <button type="submit" class="btn btn-primary btn-sm">
+                        <?= svg_icon('download', 'icon-xs') ?> Export
+                    </button>
+                </div>
             </form>
         </div>
     </div>

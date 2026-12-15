@@ -12,6 +12,7 @@ if (!defined('SECUREDOCS_LOADED')) {
 
 $currentUser = require_login();
 $pdo = get_db();
+$userId = (int) $currentUser['user_id'];
 
 $pageTitle = 'My Profile & Account Security';
 $pageSubtitle = 'Manage your profile photo, password, active sessions, MFA status, and clearance permissions.';
@@ -20,116 +21,228 @@ $activeNav = 'profile';
 $pwErrors = [];
 $avatarErrors = [];
 $mfaErrors = [];
+$profileVerifyErrors = [];
+
+$hasMfaCode = !empty($currentUser['has_mfa_code']);
+$mfaActive = ((int) $currentUser['mfa_enabled'] === 1) && $hasMfaCode;
+
+$profileVerifiedUntil = (int) ($_SESSION['profile_verified'][$userId] ?? 0);
+$isProfileVerified = $profileVerifiedUntil > time();
+if (!$isProfileVerified && isset($_SESSION['profile_verified'][$userId])) {
+    unset($_SESSION['profile_verified'][$userId]);
+}
+
+$mfaEnableOtpVerifiedUntil = (int) ($_SESSION['mfa_enable_otp_verified'][$userId] ?? 0);
+$isMfaEnableOtpVerified = $mfaEnableOtpVerifiedUntil > time();
+if (!$isMfaEnableOtpVerified && isset($_SESSION['mfa_enable_otp_verified'][$userId])) {
+    unset($_SESSION['mfa_enable_otp_verified'][$userId]);
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require_valid();
     $action = (string) ($_POST['action'] ?? '');
 
-    if ($action === 'change_password') {
-        $pwResult = change_own_password(
-            $pdo,
-            $currentUser,
-            (string) ($_POST['current_password'] ?? ''),
-            (string) ($_POST['new_password'] ?? ''),
-            (string) ($_POST['confirm_password'] ?? '')
-        );
-
-        if ($pwResult['ok']) {
-            // Revoke all other active sessions on password change
-            $curTokenHash = hash('sha256', session_id());
-            $revStmt = $pdo->prepare(
-                'UPDATE user_sessions
-                 SET is_revoked = 1, revoked_at = NOW(), revoked_by = :uid
-                 WHERE user_id = :uid2 AND session_token_hash != :cur AND is_revoked = 0'
-            );
-            $revStmt->execute([
-                ':uid'  => (int) $currentUser['user_id'],
-                ':uid2' => (int) $currentUser['user_id'],
-                ':cur'  => $curTokenHash,
-            ]);
-            flash_set('success', 'Your password has been updated and all other active sessions have been signed out.');
+    if ($action === 'send_profile_otp') {
+        $otpSend = otp_send_profile_code($pdo, $currentUser, 'profile changes');
+        if ($otpSend['ok']) {
+            $_SESSION['profile_otp_sent'][$userId] = [
+                'masked_email' => (string) ($otpSend['masked_email'] ?? otp_mask_email((string) $currentUser['email'])),
+                'sent_at'      => time(),
+            ];
+            flash_set('success', 'A 6-digit verification OTP has been sent to ' . $_SESSION['profile_otp_sent'][$userId]['masked_email'] . '.');
+        } else {
+            flash_set('error', $otpSend['error'] ?? 'Unable to send verification OTP.');
+        }
+        redirect_to('profile.php');
+    } elseif ($action === 'verify_profile_gate') {
+        if ($mfaActive) {
+            $rate = rate_limit_check($pdo, 'profile_mfa:' . $userId, 5, 300);
+            if (!$rate['allowed']) {
+                $profileVerifyErrors[] = 'Too many failed MFA verification attempts. Please wait a few minutes.';
+            } else {
+                $mfaCode = trim((string) ($_POST['mfa_code'] ?? ''));
+                if (!preg_match('/^[0-9]{4}$/', $mfaCode)) {
+                    $profileVerifyErrors[] = 'Please enter your 4-digit MFA setup code.';
+                } else {
+                    $hashStmt = $pdo->prepare('SELECT mfa_code_hash FROM users WHERE user_id = :uid LIMIT 1');
+                    $hashStmt->execute([':uid' => $userId]);
+                    $mfaHash = (string) ($hashStmt->fetchColumn() ?: '');
+                    if ($mfaHash === '' || !password_verify($mfaCode, $mfaHash)) {
+                        audit_log($pdo, 'USER_UPDATED', 'Failed 4-digit MFA verification for profile changes.', 'WARNING');
+                        $profileVerifyErrors[] = 'Invalid 4-digit MFA setup code.';
+                    } else {
+                        $_SESSION['profile_verified'][$userId] = time() + 600;
+                        audit_log($pdo, 'USER_UPDATED', 'Verified 4-digit MFA code to unlock profile changes.', 'INFO');
+                        flash_set('success', 'MFA verified. Profile changes are unlocked for 10 minutes.');
+                        redirect_to('profile.php');
+                    }
+                }
+            }
+        } else {
+            $otpCode = (string) ($_POST['otp_code'] ?? '');
+            $otpRes = otp_verify_profile_code($pdo, $userId, $otpCode);
+            if ($otpRes['ok']) {
+                $_SESSION['profile_verified'][$userId] = time() + 600;
+                unset($_SESSION['profile_otp_sent'][$userId]);
+                audit_log($pdo, 'USER_UPDATED', 'Verified Email OTP to unlock profile changes.', 'INFO');
+                flash_set('success', 'Email OTP verified. Profile changes are unlocked for 10 minutes.');
+                redirect_to('profile.php');
+            } else {
+                $profileVerifyErrors[] = $otpRes['error'] ?? 'Invalid Email OTP.';
+            }
+        }
+    } elseif ($action === 'lock_profile') {
+        unset($_SESSION['profile_verified'][$userId], $_SESSION['profile_otp_sent'][$userId]);
+        flash_set('info', 'Profile modifications have been locked.');
+        redirect_to('profile.php');
+    } elseif ($action === 'send_mfa_enable_otp') {
+        if ($mfaActive) {
+            flash_set('info', 'MFA is already enabled on your account.');
             redirect_to('profile.php');
         }
-        $pwErrors = $pwResult['errors'];
-    } elseif ($action === 'upload_avatar') {
-        $rate = rate_limit_check($pdo, 'avatar_upload:' . (int) $currentUser['user_id'], 10, 300);
-        if (!$rate['allowed']) {
-            $avatarErrors[] = 'Upload rate limit exceeded. Please wait a few minutes before trying again.';
-        } elseif (empty($_FILES['avatar_file']) || !is_array($_FILES['avatar_file'])) {
-            $avatarErrors[] = 'No image file was received.';
+        $otpSend = otp_send_profile_code($pdo, $currentUser, 'enabling MFA Setup Code');
+        if ($otpSend['ok']) {
+            $_SESSION['mfa_enable_otp_sent'][$userId] = [
+                'masked_email' => (string) ($otpSend['masked_email'] ?? otp_mask_email((string) $currentUser['email'])),
+                'sent_at'      => time(),
+            ];
+            flash_set('success', 'An Email OTP has been sent to ' . $_SESSION['mfa_enable_otp_sent'][$userId]['masked_email'] . '. Enter it below to configure your 4-digit MFA code.');
         } else {
-            $file = $_FILES['avatar_file'];
-            if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-                $avatarErrors[] = 'File upload failed (error code ' . (int) ($file['error'] ?? 0) . ').';
-            } elseif ((int) ($file['size'] ?? 0) <= 0 || (int) $file['size'] > 2 * 1024 * 1024) {
-                $avatarErrors[] = 'Profile photo must be between 1 byte and 2 MB.';
+            flash_set('error', $otpSend['error'] ?? 'Unable to send Email OTP.');
+        }
+        redirect_to('profile.php');
+    } elseif ($action === 'verify_mfa_enable_otp') {
+        if ($mfaActive) {
+            redirect_to('profile.php');
+        }
+        $otpCode = (string) ($_POST['mfa_otp_code'] ?? '');
+        $otpRes = otp_verify_profile_code($pdo, $userId, $otpCode);
+        if ($otpRes['ok']) {
+            $_SESSION['mfa_enable_otp_verified'][$userId] = time() + 600;
+            $_SESSION['profile_verified'][$userId] = time() + 600;
+            unset($_SESSION['mfa_enable_otp_sent'][$userId], $_SESSION['profile_otp_sent'][$userId]);
+            audit_log($pdo, 'USER_UPDATED', 'Verified Email OTP to configure 4-digit MFA setup code.', 'INFO');
+            flash_set('success', 'Email OTP verified. You may now configure your 4-digit MFA setup code.');
+            redirect_to('profile.php');
+        } else {
+            $mfaErrors[] = $otpRes['error'] ?? 'Invalid Email OTP.';
+        }
+    } elseif ($action === 'cancel_mfa_enable_otp') {
+        unset($_SESSION['mfa_enable_otp_sent'][$userId], $_SESSION['mfa_enable_otp_verified'][$userId]);
+        redirect_to('profile.php');
+    } elseif ($action === 'change_password') {
+        if (!$isProfileVerified) {
+            $pwErrors[] = 'Security verification required. Please verify your ' . ($mfaActive ? '4-digit MFA code' : 'Email OTP') . ' above before changing your password.';
+        } else {
+            $pwResult = change_own_password(
+                $pdo,
+                $currentUser,
+                (string) ($_POST['current_password'] ?? ''),
+                (string) ($_POST['new_password'] ?? ''),
+                (string) ($_POST['confirm_password'] ?? '')
+            );
+
+            if ($pwResult['ok']) {
+                // Revoke all other active sessions on password change
+                $curTokenHash = hash('sha256', session_id());
+                $revStmt = $pdo->prepare(
+                    'UPDATE user_sessions
+                     SET is_revoked = 1, revoked_at = NOW(), revoked_by = :uid
+                     WHERE user_id = :uid2 AND session_token_hash != :cur AND is_revoked = 0'
+                );
+                $revStmt->execute([
+                    ':uid'  => $userId,
+                    ':uid2' => $userId,
+                    ':cur'  => $curTokenHash,
+                ]);
+                flash_set('success', 'Your password has been updated and all other active sessions have been signed out.');
+                redirect_to('profile.php');
+            }
+            $pwErrors = $pwResult['errors'];
+        }
+    } elseif ($action === 'upload_avatar') {
+        if (!$isProfileVerified) {
+            $avatarErrors[] = 'Security verification required. Please verify your ' . ($mfaActive ? '4-digit MFA code' : 'Email OTP') . ' before updating your profile photo.';
+        } else {
+            $rate = rate_limit_check($pdo, 'avatar_upload:' . $userId, 10, 300);
+            if (!$rate['allowed']) {
+                $avatarErrors[] = 'Upload rate limit exceeded. Please wait a few minutes before trying again.';
+            } elseif (empty($_FILES['avatar_file']) || !is_array($_FILES['avatar_file'])) {
+                $avatarErrors[] = 'No image file was received.';
             } else {
-                $tmpPath = (string) $file['tmp_name'];
-                $finfo = new finfo(FILEINFO_MIME_TYPE);
-                $realMime = (string) $finfo->file($tmpPath);
-                $allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
-
-                if (!in_array($realMime, $allowedMimes, true)) {
-                    $avatarErrors[] = 'Only JPEG, PNG, or static WebP images are permitted (SVG/GIF blocked).';
+                $file = $_FILES['avatar_file'];
+                if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                    $avatarErrors[] = 'File upload failed (error code ' . (int) ($file['error'] ?? 0) . ').';
+                } elseif ((int) ($file['size'] ?? 0) <= 0 || (int) $file['size'] > 2 * 1024 * 1024) {
+                    $avatarErrors[] = 'Profile photo must be between 1 byte and 2 MB.';
                 } else {
-                    $rawBytes = file_get_contents($tmpPath);
-                    if ($rawBytes === false) {
-                        $avatarErrors[] = 'Unable to read uploaded image.';
-                    } elseif ($realMime === 'image/webp' && str_contains($rawBytes, 'ANIM')) {
-                        $avatarErrors[] = 'Animated WebP images are not permitted.';
+                    $tmpPath = (string) $file['tmp_name'];
+                    $finfo = new finfo(FILEINFO_MIME_TYPE);
+                    $realMime = (string) $finfo->file($tmpPath);
+                    $allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+
+                    if (!in_array($realMime, $allowedMimes, true)) {
+                        $avatarErrors[] = 'Only JPEG, PNG, or static WebP images are permitted (SVG/GIF blocked).';
                     } else {
-                        $info = @getimagesizefromstring($rawBytes);
-                        if ($info === false || empty($info[0]) || empty($info[1])) {
-                            $avatarErrors[] = 'Invalid or corrupted image file.';
-                        } elseif ($info[0] > 4096 || $info[1] > 4096 || ($info[0] * $info[1]) > 16777216) {
-                            $avatarErrors[] = 'Image dimensions exceed maximum allowed limits (4096x4096).';
-                        } elseif (!function_exists('imagecreatetruecolor')) {
-                            $avatarErrors[] = 'Server image processing library (GD) is unavailable.';
+                        $rawBytes = file_get_contents($tmpPath);
+                        if ($rawBytes === false) {
+                            $avatarErrors[] = 'Unable to read uploaded image.';
+                        } elseif ($realMime === 'image/webp' && str_contains($rawBytes, 'ANIM')) {
+                            $avatarErrors[] = 'Animated WebP images are not permitted.';
                         } else {
-                            $srcImg = @imagecreatefromstring($rawBytes);
-                            if ($srcImg === false) {
-                                $avatarErrors[] = 'Could not decode image payload.';
+                            $info = @getimagesizefromstring($rawBytes);
+                            if ($info === false || empty($info[0]) || empty($info[1])) {
+                                $avatarErrors[] = 'Invalid or corrupted image file.';
+                            } elseif ($info[0] > 4096 || $info[1] > 4096 || ($info[0] * $info[1]) > 16777216) {
+                                $avatarErrors[] = 'Image dimensions exceed maximum allowed limits (4096x4096).';
+                            } elseif (!function_exists('imagecreatetruecolor')) {
+                                $avatarErrors[] = 'Server image processing library (GD) is unavailable.';
                             } else {
-                                $srcW = imagesx($srcImg);
-                                $srcH = imagesy($srcImg);
-                                $side = min($srcW, $srcH);
-                                $srcX = (int) floor(($srcW - $side) / 2);
-                                $srcY = (int) floor(($srcH - $side) / 2);
-
-                                $dst = imagecreatetruecolor(512, 512);
-                                $white = imagecolorallocate($dst, 255, 255, 255);
-                                imagefill($dst, 0, 0, $white);
-                                imagecopyresampled($dst, $srcImg, 0, 0, $srcX, $srcY, 512, 512, $side, $side);
-                                imagedestroy($srcImg);
-
-                                $avatarDir = STORAGE_PATH . DIRECTORY_SEPARATOR . 'avatars';
-                                if (!is_dir($avatarDir)) {
-                                    @mkdir($avatarDir, 0750, true);
-                                }
-                                $randName = bin2hex(random_bytes(16)) . '.jpg';
-                                $destPath = $avatarDir . DIRECTORY_SEPARATOR . $randName;
-
-                                if (!imagejpeg($dst, $destPath, 88)) {
-                                    imagedestroy($dst);
-                                    $avatarErrors[] = 'Failed to save re-encoded profile photo.';
+                                $srcImg = @imagecreatefromstring($rawBytes);
+                                if ($srcImg === false) {
+                                    $avatarErrors[] = 'Could not decode image payload.';
                                 } else {
-                                    imagedestroy($dst);
-                                    // Remove previous avatar file if present
-                                    $oldRel = (string) ($currentUser['avatar_path'] ?? '');
-                                    if ($oldRel !== '' && preg_match('/^avatars\/([a-f0-9]{32})\.(jpg|webp)$/', $oldRel, $om)) {
-                                        $oldFull = STORAGE_PATH . DIRECTORY_SEPARATOR . 'avatars' . DIRECTORY_SEPARATOR . $om[1] . '.' . $om[2];
-                                        if (is_file($oldFull)) {
-                                            @unlink($oldFull);
-                                        }
+                                    $srcW = imagesx($srcImg);
+                                    $srcH = imagesy($srcImg);
+                                    $side = min($srcW, $srcH);
+                                    $srcX = (int) floor(($srcW - $side) / 2);
+                                    $srcY = (int) floor(($srcH - $side) / 2);
+
+                                    $dst = imagecreatetruecolor(512, 512);
+                                    $white = imagecolorallocate($dst, 255, 255, 255);
+                                    imagefill($dst, 0, 0, $white);
+                                    imagecopyresampled($dst, $srcImg, 0, 0, $srcX, $srcY, 512, 512, $side, $side);
+                                    imagedestroy($srcImg);
+
+                                    $avatarDir = STORAGE_PATH . DIRECTORY_SEPARATOR . 'avatars';
+                                    if (!is_dir($avatarDir)) {
+                                        @mkdir($avatarDir, 0750, true);
                                     }
+                                    $randName = bin2hex(random_bytes(16)) . '.jpg';
+                                    $destPath = $avatarDir . DIRECTORY_SEPARATOR . $randName;
 
-                                    $newRel = 'avatars/' . $randName;
-                                    $upd = $pdo->prepare('UPDATE users SET avatar_path = :p, avatar_updated_at = NOW() WHERE user_id = :uid');
-                                    $upd->execute([':p' => $newRel, ':uid' => (int) $currentUser['user_id']]);
+                                    if (!imagejpeg($dst, $destPath, 88)) {
+                                        imagedestroy($dst);
+                                        $avatarErrors[] = 'Failed to save re-encoded profile photo.';
+                                    } else {
+                                        imagedestroy($dst);
+                                        // Remove previous avatar file if present
+                                        $oldRel = (string) ($currentUser['avatar_path'] ?? '');
+                                        if ($oldRel !== '' && preg_match('/^avatars\/([a-f0-9]{32})\.(jpg|webp)$/', $oldRel, $om)) {
+                                            $oldFull = STORAGE_PATH . DIRECTORY_SEPARATOR . 'avatars' . DIRECTORY_SEPARATOR . $om[1] . '.' . $om[2];
+                                            if (is_file($oldFull)) {
+                                                @unlink($oldFull);
+                                            }
+                                        }
 
-                                    audit_log($pdo, 'PROFILE_PHOTO_UPDATED', 'Updated profile photo (re-encoded 512x512 JPEG).', 'INFO');
-                                    flash_set('success', 'Profile photo updated.');
-                                    redirect_to('profile.php');
+                                        $newRel = 'avatars/' . $randName;
+                                        $upd = $pdo->prepare('UPDATE users SET avatar_path = :p, avatar_updated_at = NOW() WHERE user_id = :uid');
+                                        $upd->execute([':p' => $newRel, ':uid' => $userId]);
+
+                                        audit_log($pdo, 'PROFILE_PHOTO_UPDATED', 'Updated profile photo (re-encoded 512x512 JPEG).', 'INFO');
+                                        flash_set('success', 'Profile photo updated.');
+                                        redirect_to('profile.php');
+                                    }
                                 }
                             }
                         }
@@ -138,89 +251,112 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($action === 'remove_avatar') {
-        $oldRel = (string) ($currentUser['avatar_path'] ?? '');
-        if ($oldRel !== '' && preg_match('/^avatars\/([a-f0-9]{32})\.(jpg|webp)$/', $oldRel, $om)) {
-            $oldFull = STORAGE_PATH . DIRECTORY_SEPARATOR . 'avatars' . DIRECTORY_SEPARATOR . $om[1] . '.' . $om[2];
-            if (is_file($oldFull)) {
-                @unlink($oldFull);
+        if (!$isProfileVerified) {
+            $avatarErrors[] = 'Security verification required. Please verify your ' . ($mfaActive ? '4-digit MFA code' : 'Email OTP') . ' above before removing your profile photo.';
+        } else {
+            $oldRel = (string) ($currentUser['avatar_path'] ?? '');
+            if ($oldRel !== '' && preg_match('/^avatars\/([a-f0-9]{32})\.(jpg|webp)$/', $oldRel, $om)) {
+                $oldFull = STORAGE_PATH . DIRECTORY_SEPARATOR . 'avatars' . DIRECTORY_SEPARATOR . $om[1] . '.' . $om[2];
+                if (is_file($oldFull)) {
+                    @unlink($oldFull);
+                }
             }
+            $upd = $pdo->prepare('UPDATE users SET avatar_path = NULL, avatar_updated_at = NOW() WHERE user_id = :uid');
+            $upd->execute([':uid' => $userId]);
+            audit_log($pdo, 'PROFILE_PHOTO_UPDATED', 'Removed profile photo.', 'INFO');
+            flash_set('info', 'Profile photo removed.');
+            redirect_to('profile.php');
         }
-        $upd = $pdo->prepare('UPDATE users SET avatar_path = NULL, avatar_updated_at = NOW() WHERE user_id = :uid');
-        $upd->execute([':uid' => (int) $currentUser['user_id']]);
-        audit_log($pdo, 'PROFILE_PHOTO_UPDATED', 'Removed profile photo.', 'INFO');
-        flash_set('info', 'Profile photo removed.');
-        redirect_to('profile.php');
     } elseif ($action === 'revoke_session') {
-        $sessionPk = isset($_POST['session_pk']) && ctype_digit((string) $_POST['session_pk']) ? (int) $_POST['session_pk'] : 0;
-        if ($sessionPk > 0) {
+        if (!$isProfileVerified) {
+            $profileVerifyErrors[] = 'Security verification required before revoking active sessions.';
+        } else {
+            $sessionPk = isset($_POST['session_pk']) && ctype_digit((string) $_POST['session_pk']) ? (int) $_POST['session_pk'] : 0;
+            if ($sessionPk > 0) {
+                $stmt = $pdo->prepare(
+                    'UPDATE user_sessions
+                     SET is_revoked = 1, revoked_at = NOW(), revoked_by = :uid
+                     WHERE session_pk = :pk AND user_id = :uid2 AND is_revoked = 0'
+                );
+                $stmt->execute([':uid' => $userId, ':pk' => $sessionPk, ':uid2' => $userId]);
+                audit_log($pdo, 'SESSION_REVOKED', sprintf('Revoked active session #%d from profile.', $sessionPk), 'INFO');
+                flash_set('success', 'Selected session has been revoked.');
+            }
+            redirect_to('profile.php');
+        }
+    } elseif ($action === 'revoke_other_sessions') {
+        if (!$isProfileVerified) {
+            $profileVerifyErrors[] = 'Security verification required before revoking active sessions.';
+        } else {
+            $curTokenHash = hash('sha256', session_id());
             $stmt = $pdo->prepare(
                 'UPDATE user_sessions
                  SET is_revoked = 1, revoked_at = NOW(), revoked_by = :uid
-                 WHERE session_pk = :pk AND user_id = :uid2 AND is_revoked = 0'
+                 WHERE user_id = :uid2 AND session_token_hash != :cur AND is_revoked = 0'
             );
-            $stmt->execute([':uid' => (int) $currentUser['user_id'], ':pk' => $sessionPk, ':uid2' => (int) $currentUser['user_id']]);
-            audit_log($pdo, 'SESSION_REVOKED', sprintf('Revoked active session #%d from profile.', $sessionPk), 'INFO');
-            flash_set('success', 'Selected session has been revoked.');
-        }
-        redirect_to('profile.php');
-    } elseif ($action === 'revoke_other_sessions') {
-        $curTokenHash = hash('sha256', session_id());
-        $stmt = $pdo->prepare(
-            'UPDATE user_sessions
-             SET is_revoked = 1, revoked_at = NOW(), revoked_by = :uid
-             WHERE user_id = :uid2 AND session_token_hash != :cur AND is_revoked = 0'
-        );
-        $stmt->execute([':uid' => (int) $currentUser['user_id'], ':uid2' => (int) $currentUser['user_id'], ':cur' => $curTokenHash]);
-        audit_log($pdo, 'SESSION_REVOKED', 'Revoked all other active sessions from profile.', 'INFO');
-        flash_set('success', 'All other active sessions have been signed out.');
-        redirect_to('profile.php');
-    } elseif ($action === 'enable_mfa') {
-        $setupCode = trim((string) ($_POST['mfa_setup_code'] ?? ''));
-        $confirmCode = trim((string) ($_POST['mfa_setup_code_confirm'] ?? ''));
-
-        if (!preg_match('/^[0-9]{4}$/', $setupCode)) {
-            $mfaErrors[] = 'MFA setup code must be exactly 4 digits (0-9).';
-        } elseif ($setupCode !== $confirmCode) {
-            $mfaErrors[] = 'The 4-digit MFA setup code and confirmation do not match.';
-        } else {
-            $codeHash = hash_user_password($setupCode);
-            $stmt = $pdo->prepare(
-                'UPDATE users
-                 SET mfa_enabled = 1,
-                     mfa_method = "SetupCode",
-                     mfa_code_hash = :hash,
-                     mfa_enrolled_at = NOW()
-                 WHERE user_id = :uid'
-            );
-            $stmt->execute([':hash' => $codeHash, ':uid' => (int) $currentUser['user_id']]);
-            $wasActive = ((int) $currentUser['mfa_enabled'] === 1) && !empty($currentUser['has_mfa_code']);
-            audit_log(
-                $pdo,
-                'USER_UPDATED',
-                $wasActive ? 'Updated 4-digit MFA setup code on own account.' : 'Enabled MFA with a personal 4-digit setup code.',
-                'INFO'
-            );
-            flash_set(
-                'success',
-                $wasActive
-                    ? 'Your 4-digit MFA setup code has been updated.'
-                    : 'MFA enabled with your 4-digit setup code. You will use this code instead of Email OTP on future sign-ins.'
-            );
+            $stmt->execute([':uid' => $userId, ':uid2' => $userId, ':cur' => $curTokenHash]);
+            audit_log($pdo, 'SESSION_REVOKED', 'Revoked all other active sessions from profile.', 'INFO');
+            flash_set('success', 'All other active sessions have been signed out.');
             redirect_to('profile.php');
         }
+    } elseif ($action === 'enable_mfa') {
+        if ($mfaActive && !$isProfileVerified) {
+            $mfaErrors[] = 'Security verification required. Please verify your current 4-digit MFA code above before updating your MFA code.';
+        } elseif (!$mfaActive && !$isMfaEnableOtpVerified) {
+            $mfaErrors[] = 'Email OTP verification is required before configuring your 4-digit MFA setup code.';
+        } else {
+            $setupCode = trim((string) ($_POST['mfa_setup_code'] ?? ''));
+            $confirmCode = trim((string) ($_POST['mfa_setup_code_confirm'] ?? ''));
+
+            if (!preg_match('/^[0-9]{4}$/', $setupCode)) {
+                $mfaErrors[] = 'MFA setup code must be exactly 4 digits (0-9).';
+            } elseif ($setupCode !== $confirmCode) {
+                $mfaErrors[] = 'The 4-digit MFA setup code and confirmation do not match.';
+            } else {
+                $codeHash = hash_user_password($setupCode);
+                $stmt = $pdo->prepare(
+                    'UPDATE users
+                     SET mfa_enabled = 1,
+                         mfa_method = "SetupCode",
+                         mfa_code_hash = :hash,
+                         mfa_enrolled_at = NOW()
+                     WHERE user_id = :uid'
+                );
+                $stmt->execute([':hash' => $codeHash, ':uid' => $userId]);
+                unset($_SESSION['mfa_enable_otp_verified'][$userId], $_SESSION['mfa_enable_otp_sent'][$userId]);
+                audit_log(
+                    $pdo,
+                    'USER_UPDATED',
+                    $mfaActive ? 'Updated 4-digit MFA setup code on own account.' : 'Enabled MFA with a personal 4-digit setup code.',
+                    'INFO'
+                );
+                flash_set(
+                    'success',
+                    $mfaActive
+                        ? 'Your 4-digit MFA setup code has been updated.'
+                        : 'MFA enabled with your 4-digit setup code. You will use this code instead of Email OTP on future sign-ins.'
+                );
+                redirect_to('profile.php');
+            }
+        }
     } elseif ($action === 'disable_mfa') {
-        $stmt = $pdo->prepare(
-            'UPDATE users
-             SET mfa_enabled = 0,
-                 mfa_method = "None",
-                 mfa_code_hash = NULL,
-                 mfa_enrolled_at = NULL
-             WHERE user_id = :uid'
-        );
-        $stmt->execute([':uid' => (int) $currentUser['user_id']]);
-        audit_log($pdo, 'USER_UPDATED', 'Disabled MFA on own account; reverted to Email OTP authentication.', 'INFO');
-        flash_set('info', 'MFA disabled. Email OTP is now your main 2-step authentication.');
-        redirect_to('profile.php');
+        if (!$isProfileVerified) {
+            $mfaErrors[] = 'Security verification required. Please verify your 4-digit MFA code above before disabling MFA.';
+        } else {
+            $stmt = $pdo->prepare(
+                'UPDATE users
+                 SET mfa_enabled = 0,
+                     mfa_method = "None",
+                     mfa_code_hash = NULL,
+                     mfa_enrolled_at = NULL
+                 WHERE user_id = :uid'
+            );
+            $stmt->execute([':uid' => $userId]);
+            unset($_SESSION['mfa_enable_otp_verified'][$userId], $_SESSION['mfa_enable_otp_sent'][$userId]);
+            audit_log($pdo, 'USER_UPDATED', 'Disabled MFA on own account; reverted to Email OTP authentication.', 'INFO');
+            flash_set('info', 'MFA disabled. Email OTP is now your main 2-step authentication.');
+            redirect_to('profile.php');
+        }
     }
 }
 
@@ -254,7 +390,104 @@ $pwDays = !empty($currentUser['password_changed_at'])
 
 $pageStyles = ['assets/css/pages/profile.css'];
 include APP_ROOT . '/includes/header.php';
+
+$profileOtpSent = $_SESSION['profile_otp_sent'][$userId] ?? null;
+$mfaEnableOtpSent = $_SESSION['mfa_enable_otp_sent'][$userId] ?? null;
+$remainingMins = $isProfileVerified ? max(1, (int) ceil(($profileVerifiedUntil - time()) / 60)) : 0;
 ?>
+
+<!-- Profile Step-Up Security Verification Banner -->
+<?php if (!$isProfileVerified): ?>
+    <section class="card" style="border-left:4px solid var(--warning, #d97706);">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title"><?= svg_icon('lock', 'icon-xs') ?> Profile Security Verification Required</h2>
+                <p class="card-subtitle">
+                    <?php if ($mfaActive): ?>
+                        MFA is enabled on your account. Enter your 4-digit MFA setup code to unlock profile changes (photo, password, MFA settings, and sessions).
+                    <?php else: ?>
+                        Verify your identity with a one-time Email OTP before modifying your profile (photo, password, or active sessions).
+                    <?php endif; ?>
+                </p>
+            </div>
+        </div>
+
+        <?php if (!empty($profileVerifyErrors)): ?>
+            <div class="alert alert-error mb-3" role="alert">
+                <span><?= e(implode(' ', $profileVerifyErrors)) ?></span>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($mfaActive): ?>
+            <form method="post" action="<?= e(app_url('profile.php')) ?>" autocomplete="off">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="verify_profile_gate">
+                <div class="btn-row" style="gap:10px; flex-wrap:wrap; align-items:center;">
+                    <input type="password"
+                           name="mfa_code"
+                           class="form-control"
+                           inputmode="numeric"
+                           pattern="[0-9]{4}"
+                           maxlength="4"
+                           required
+                           placeholder="4-digit MFA code"
+                           style="width:170px;">
+                    <button type="submit" class="btn btn-primary btn-sm">
+                        <?= svg_icon('key', 'icon-xs') ?> Verify MFA Code
+                    </button>
+                </div>
+            </form>
+        <?php else: ?>
+            <?php if (is_array($profileOtpSent)): ?>
+                <p class="text-xs text-muted mb-2">
+                    Enter the 6-digit OTP sent to <strong><?= e($profileOtpSent['masked_email'] ?? '') ?></strong>.
+                </p>
+                <div class="btn-row" style="gap:10px; flex-wrap:wrap; align-items:center;">
+                    <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form" autocomplete="off">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="verify_profile_gate">
+                        <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                            <input type="text"
+                                   name="otp_code"
+                                   class="form-control"
+                                   inputmode="numeric"
+                                   pattern="[0-9]{6}"
+                                   maxlength="6"
+                                   required
+                                   placeholder="6-digit Email OTP"
+                                   style="width:170px;">
+                            <button type="submit" class="btn btn-primary btn-sm">Verify Email OTP</button>
+                        </div>
+                    </form>
+                    <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="send_profile_otp">
+                        <button type="submit" class="btn btn-secondary btn-sm">Resend OTP</button>
+                    </form>
+                </div>
+            <?php else: ?>
+                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="send_profile_otp">
+                    <button type="submit" class="btn btn-primary btn-sm">
+                        <?= svg_icon('key', 'icon-xs') ?> Send Email OTP to Edit Profile
+                    </button>
+                </form>
+            <?php endif; ?>
+        <?php endif; ?>
+    </section>
+<?php else: ?>
+    <div class="callout mb-4" role="status" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <span>
+            <strong><?= svg_icon('check', 'icon-xs') ?> Identity Verified</strong> — Profile modifications are unlocked for ~<?= e($remainingMins) ?> min.
+        </span>
+        <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="lock_profile">
+            <button type="submit" class="btn btn-secondary btn-sm">Lock Profile</button>
+        </form>
+    </div>
+<?php endif; ?>
 
 <div class="grid-two">
     <!-- Left Card: Avatar + Account Identity + Security Details -->
@@ -273,22 +506,27 @@ include APP_ROOT . '/includes/header.php';
                         Upload JPEG, PNG, or WebP (max 2 MB). Photos are cropped to a square and stripped of metadata.
                     </p>
                     <div class="btn-row">
-                        <label for="avatarFileInput" class="btn btn-secondary btn-sm" style="cursor:pointer;">
-                            <?= svg_icon('upload', 'icon-xs') ?> Upload photo
-                        </label>
-                        <?php if (!empty($currentUser['avatar_path'])): ?>
-                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form"
-                                  data-confirm="Remove your profile photo?">
-                                <?= csrf_field() ?>
-                                <input type="hidden" name="action" value="remove_avatar">
-                                <button type="submit" class="btn btn-ghost btn-sm text-danger">Remove photo</button>
-                            </form>
+                        <?php if ($isProfileVerified): ?>
+                            <label for="avatarFileInput" class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                                <?= svg_icon('upload', 'icon-xs') ?> Upload photo
+                            </label>
+                            <?php if (!empty($currentUser['avatar_path'])): ?>
+                                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form"
+                                      data-confirm="Remove your profile photo?">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="remove_avatar">
+                                    <button type="submit" class="btn btn-ghost btn-sm text-danger">Remove photo</button>
+                                </form>
+                            <?php endif; ?>
+                        <?php else: ?>
+                            <span class="text-xs text-muted">Verify your identity above to upload or remove your profile photo.</span>
                         <?php endif; ?>
                     </div>
                     <input type="file"
                            id="avatarFileInput"
                            accept="image/jpeg,image/png,image/webp"
                            class="is-hidden"
+                           <?= $isProfileVerified ? '' : 'disabled' ?>
                            data-avatar-upload-url="<?= e(app_url('profile.php')) ?>">
                     <div id="avatarClientError" class="text-xs text-danger mt-1" role="alert"></div>
                 </div>
@@ -329,10 +567,6 @@ include APP_ROOT . '/includes/header.php';
             <div class="meta-item">
                 <dt>MFA Status</dt>
                 <dd>
-                    <?php
-                    $hasMfaCode = !empty($currentUser['has_mfa_code']);
-                    $mfaActive = ((int) $currentUser['mfa_enabled'] === 1) && $hasMfaCode;
-                    ?>
                     <?php if (!empty($mfaErrors)): ?>
                         <div class="alert alert-error mb-2" role="alert">
                             <span><?= e(implode(' ', $mfaErrors)) ?></span>
@@ -341,16 +575,56 @@ include APP_ROOT . '/includes/header.php';
                     <?php if ($mfaActive): ?>
                         <div class="btn-row" style="align-items:center; flex-wrap:wrap; gap:8px;">
                             <?= render_badge('status', 'Active', 'Enabled') ?>
-                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form"
-                                  data-confirm="Disable MFA? Email OTP will be used as your main authentication on next sign-in.">
-                                <?= csrf_field() ?>
-                                <input type="hidden" name="action" value="disable_mfa">
-                                <button type="submit" class="btn btn-secondary btn-sm">Disable MFA (Use Email OTP)</button>
-                            </form>
+                            <?php if ($isProfileVerified): ?>
+                                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form"
+                                      data-confirm="Disable MFA? Email OTP will be used as your main authentication on next sign-in.">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="disable_mfa">
+                                    <button type="submit" class="btn btn-secondary btn-sm">Disable MFA (Use Email OTP)</button>
+                                </form>
+                            <?php endif; ?>
                         </div>
-                        <details class="mt-2">
-                            <summary class="text-xs text-muted" style="cursor:pointer;">Change 4-digit setup code</summary>
-                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="mt-2" autocomplete="off">
+                        <?php if ($isProfileVerified): ?>
+                            <details class="mt-2">
+                                <summary class="text-xs text-muted" style="cursor:pointer;">Change 4-digit setup code</summary>
+                                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="mt-2" autocomplete="off">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="enable_mfa">
+                                    <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                                        <input type="password"
+                                               name="mfa_setup_code"
+                                               class="form-control"
+                                               inputmode="numeric"
+                                               pattern="[0-9]{4}"
+                                               maxlength="4"
+                                               required
+                                               placeholder="New 4-digit code"
+                                               style="width:145px;">
+                                        <input type="password"
+                                               name="mfa_setup_code_confirm"
+                                               class="form-control"
+                                               inputmode="numeric"
+                                               pattern="[0-9]{4}"
+                                               maxlength="4"
+                                               required
+                                               placeholder="Confirm code"
+                                               style="width:135px;">
+                                        <button type="submit" class="btn btn-primary btn-sm">Update Code</button>
+                                    </div>
+                                </form>
+                            </details>
+                        <?php else: ?>
+                            <p class="text-xs text-muted mt-1 mb-0">Verify your 4-digit MFA code above to disable or change your MFA setup code.</p>
+                        <?php endif; ?>
+                    <?php else: ?>
+                        <div class="btn-row" style="align-items:center; margin-bottom:8px;">
+                            <?= render_badge('status', 'Quarantined', 'Off (Using Email OTP)') ?>
+                        </div>
+                        <?php if ($isMfaEnableOtpVerified): ?>
+                            <p class="text-xs mb-2" style="color:var(--success, #16a34a);">
+                                <strong>Email OTP verified.</strong> Now configure your personal 4-digit MFA setup code:
+                            </p>
+                            <form method="post" action="<?= e(app_url('profile.php')) ?>" autocomplete="off">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="action" value="enable_mfa">
                                 <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
@@ -361,8 +635,8 @@ include APP_ROOT . '/includes/header.php';
                                            pattern="[0-9]{4}"
                                            maxlength="4"
                                            required
-                                           placeholder="New 4-digit code"
-                                           style="width:145px;">
+                                           placeholder="4-digit code"
+                                           style="width:130px;">
                                     <input type="password"
                                            name="mfa_setup_code_confirm"
                                            class="form-control"
@@ -371,43 +645,57 @@ include APP_ROOT . '/includes/header.php';
                                            maxlength="4"
                                            required
                                            placeholder="Confirm code"
-                                           style="width:135px;">
-                                    <button type="submit" class="btn btn-primary btn-sm">Update Code</button>
+                                           style="width:130px;">
+                                    <button type="submit" class="btn btn-primary btn-sm">Enable MFA</button>
                                 </div>
                             </form>
-                        </details>
-                    <?php else: ?>
-                        <div class="btn-row" style="align-items:center; margin-bottom:8px;">
-                            <?= render_badge('status', 'Quarantined', 'Off (Using Email OTP)') ?>
-                        </div>
-                        <form method="post" action="<?= e(app_url('profile.php')) ?>" autocomplete="off">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="action" value="enable_mfa">
-                            <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
-                                <input type="password"
-                                       name="mfa_setup_code"
-                                       class="form-control"
-                                       inputmode="numeric"
-                                       pattern="[0-9]{4}"
-                                       maxlength="4"
-                                       required
-                                       placeholder="4-digit code"
-                                       style="width:130px;">
-                                <input type="password"
-                                       name="mfa_setup_code_confirm"
-                                       class="form-control"
-                                       inputmode="numeric"
-                                       pattern="[0-9]{4}"
-                                       maxlength="4"
-                                       required
-                                       placeholder="Confirm code"
-                                       style="width:130px;">
-                                <button type="submit" class="btn btn-primary btn-sm">Enable MFA</button>
-                            </div>
-                            <p class="text-xs text-muted mt-1" style="margin-bottom:0;">
-                                Set a 4-digit setup code to sign in immediately without waiting for Email OTP. Leave off to use Email OTP.
+                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form mt-2">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="cancel_mfa_enable_otp">
+                                <button type="submit" class="btn btn-ghost btn-sm">Cancel</button>
+                            </form>
+                        <?php elseif (is_array($mfaEnableOtpSent)): ?>
+                            <p class="text-xs text-muted mb-2">
+                                Enter the 6-digit OTP sent to <strong><?= e($mfaEnableOtpSent['masked_email'] ?? '') ?></strong> before configuring your 4-digit MFA code:
                             </p>
-                        </form>
+                            <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form" autocomplete="off">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="verify_mfa_enable_otp">
+                                    <div class="btn-row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+                                        <input type="text"
+                                               name="mfa_otp_code"
+                                               class="form-control"
+                                               inputmode="numeric"
+                                               pattern="[0-9]{6}"
+                                               maxlength="6"
+                                               required
+                                               placeholder="6-digit Email OTP"
+                                               style="width:165px;">
+                                        <button type="submit" class="btn btn-primary btn-sm">Verify OTP</button>
+                                    </div>
+                                </form>
+                                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="send_mfa_enable_otp">
+                                    <button type="submit" class="btn btn-secondary btn-sm">Resend OTP</button>
+                                </form>
+                                <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="action" value="cancel_mfa_enable_otp">
+                                    <button type="submit" class="btn btn-ghost btn-sm">Cancel</button>
+                                </form>
+                            </div>
+                        <?php else: ?>
+                            <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="send_mfa_enable_otp">
+                                <button type="submit" class="btn btn-primary btn-sm">Send Email OTP to Enable MFA</button>
+                            </form>
+                            <p class="text-xs text-muted mt-1" style="margin-bottom:0;">
+                                An Email OTP will be sent to your registered email before you can configure your 4-digit MFA setup code.
+                            </p>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </dd>
             </div>
@@ -432,7 +720,7 @@ include APP_ROOT . '/includes/header.php';
         <div class="sessions-block">
             <div class="card-header mb-2">
                 <h3 class="sessions-heading mb-0">Active Sessions (<?= e(count($activeSessions)) ?>)</h3>
-                <?php if (count($activeSessions) > 1): ?>
+                <?php if (count($activeSessions) > 1 && $isProfileVerified): ?>
                     <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form"
                           data-confirm="Sign out all other active sessions?">
                         <?= csrf_field() ?>
@@ -460,7 +748,7 @@ include APP_ROOT . '/includes/header.php';
                                     &middot; Last seen <?= format_timestamp_html($sess['last_seen_at']) ?>
                                 </div>
                             </div>
-                            <?php if (!$isCurrent): ?>
+                            <?php if (!$isCurrent && $isProfileVerified): ?>
                                 <form method="post" action="<?= e(app_url('profile.php')) ?>" class="inline-form">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="revoke_session">
@@ -542,9 +830,12 @@ include APP_ROOT . '/includes/header.php';
                     <span id="pwMatchIndicator" class="text-xs" aria-live="polite"></span>
                 </div>
 
-                <button type="submit" class="btn btn-primary">
+                <button type="submit" class="btn btn-primary" <?= $isProfileVerified ? '' : 'disabled' ?>>
                     <?= svg_icon('key', 'icon-xs') ?> Update Password Securely
                 </button>
+                <?php if (!$isProfileVerified): ?>
+                    <p class="text-xs text-muted mt-2 mb-0">Verify your <?= $mfaActive ? '4-digit MFA code' : 'Email OTP' ?> at the top of this page to enable password changes.</p>
+                <?php endif; ?>
             </form>
         </section>
 

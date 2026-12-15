@@ -70,14 +70,16 @@ $authorizedDocs        = $catalog['authorized'];
 $lockedDocs            = $catalog['locked'];
 $deptManagedRestricted = $catalog['dept_managed_restricted'];
 
-// Audited, rate-limited, CSRF-protected CSV export for bulk-selected or filtered authorized documents
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'export_vault_csv') {
+// Audited, rate-limited, CSRF-protected CSV / XLSX / PDF export for bulk-selected or filtered authorized documents
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['action'] ?? ''), ['export_vault_csv', 'export_vault'], true)) {
     csrf_require_valid();
     $rate = rate_limit_check($pdo, 'export:' . (int) $currentUser['user_id'], 10, 60);
     if (!$rate['allowed']) {
         flash_set('error', 'Export rate limit reached. Please wait a moment before exporting again.');
         redirect_to('documents/index.php');
     }
+
+    $exportFormat = normalize_export_format((string) ($_POST['export_format'] ?? 'csv'));
 
     $selectedIds = array_map('intval', (array) ($_POST['doc_ids'] ?? []));
     $exportRows = $authorizedDocs;
@@ -91,37 +93,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'expor
     audit_log(
         $pdo,
         'REPORT_EXPORTED',
-        sprintf('Exported Document Vault catalog CSV (%d records).', count($exportRows)),
+        sprintf('Exported Document Vault catalog %s (%d records).', strtoupper($exportFormat), count($exportRows)),
         'INFO',
         null,
         null,
         (string) $currentUser['username']
     );
 
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="securedocs_vault_' . date('Ymd_His') . '.csv"');
-    header('X-Content-Type-Options: nosniff');
-    $out = fopen('php://output', 'w');
-    if ($out !== false) {
-        fputcsv($out, ['Document Code', 'Title', 'Department', 'Classification', 'Owner', 'Version', 'Size', 'Status', 'Integrity', 'Updated']);
-        foreach ($exportRows as $r) {
-            $effStatus = $r['integrity_status'] === 'Compromised' ? 'Quarantined' : $r['status'];
-            fputcsv($out, [
-                csv_safe_cell($r['document_code']),
-                csv_safe_cell($r['title']),
-                csv_safe_cell($r['department_code']),
-                csv_safe_cell($r['classification']),
-                csv_safe_cell($r['owner_name']),
-                csv_safe_cell($r['current_version_label'] . ' - ' . $r['version_count'] . ' rev'),
-                csv_safe_cell(format_bytes((int) $r['file_size_bytes'])),
-                csv_safe_cell($effStatus),
-                csv_safe_cell($r['integrity_status']),
-                csv_safe_cell(format_datetime($r['updated_at'] ?? null)),
-            ]);
-        }
-        fclose($out);
+    $exportData = [];
+    foreach ($exportRows as $r) {
+        $effStatus = $r['integrity_status'] === 'Compromised' ? 'Quarantined' : $r['status'];
+        $exportData[] = [
+            $r['document_code'],
+            $r['title'],
+            $r['department_code'],
+            $r['classification'],
+            $r['owner_name'],
+            $r['current_version_label'] . ' - ' . $r['version_count'] . ' rev',
+            format_bytes((int) $r['file_size_bytes']),
+            $effStatus,
+            $r['integrity_status'],
+            format_datetime($r['updated_at'] ?? null),
+        ];
     }
-    exit;
+
+    stream_tabular_export(
+        $exportFormat,
+        'securedocs_vault_' . date('Ymd_His'),
+        'SecureDocs — Document Vault Catalog',
+        sprintf('Exported by: %s (%s) | Records: %d', $currentUser['full_name'], $currentUser['role'], count($exportData)),
+        ['Document Code', 'Title', 'Department', 'Classification', 'Owner', 'Version', 'Size', 'Status', 'Integrity', 'Updated'],
+        $exportData,
+        [1.1, 2.2, 0.9, 1.0, 1.3, 0.9, 0.7, 0.9, 0.9, 1.3]
+    );
 }
 
 $totalAuth = count($authorizedDocs);
@@ -390,9 +394,16 @@ include APP_ROOT . '/includes/header.php';
                                 <?= svg_icon('check', 'icon-xs') ?> Verify Integrity
                             </button>
                         <?php endif; ?>
-                        <button type="submit" name="action" value="export_vault_csv" class="btn btn-secondary btn-sm">
-                            <?= svg_icon('download', 'icon-xs') ?> Export List (CSV)
-                        </button>
+                        <div class="btn-row" style="gap:6px;flex-wrap:nowrap;">
+                            <select name="export_format" class="form-control" aria-label="Export format" style="width:auto;min-width:110px;height:32px;padding:4px 8px;font-size:12px;">
+                                <option value="csv">CSV (.csv)</option>
+                                <option value="xlsx">Excel (.xlsx)</option>
+                                <option value="pdf">PDF (.pdf)</option>
+                            </select>
+                            <button type="submit" name="action" value="export_vault" class="btn btn-secondary btn-sm">
+                                <?= svg_icon('download', 'icon-xs') ?> Export List
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>

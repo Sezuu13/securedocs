@@ -41,5 +41,6 @@ require_once $rootDir . '/Middleware/AuthMiddleware.php';
 require_once $rootDir . '/Services/FileSecurityService.php';
 require_once $rootDir . '/Services/DocumentService.php';
 require_once $rootDir . '/Services/UserService.php';
+require_once $rootDir . '/Services/ExportService.php';
 require_once $rootDir . '/Services/ReportService.php';
 require_once $rootDir . '/Services/DashboardService.php';

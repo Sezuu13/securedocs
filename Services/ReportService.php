@@ -95,10 +95,17 @@ function fetch_audit_kpis(PDO $pdo, bool $excludeAuthTracking = false): array
 }
 
 /**
- * Streams a formula-injection-safe CSV export of audit logs within the selected window.
+ * Streams a formula-injection-safe CSV, XLSX, or PDF export of audit logs within the selected window.
  */
-function stream_audit_csv_export(PDO $pdo, string $dateFrom, string $dateTo, string $severity, bool $excludeAuthTracking = false): never
-{
+function stream_audit_report_export(
+    PDO $pdo,
+    string $dateFrom,
+    string $dateTo,
+    string $severity,
+    bool $excludeAuthTracking = false,
+    string $format = 'csv'
+): never {
+    $fmt = normalize_export_format($format);
     $params = [
         ':from' => $dateFrom . ' 00:00:00',
         ':to'   => $dateTo . ' 23:59:59',
@@ -127,37 +134,39 @@ function stream_audit_csv_export(PDO $pdo, string $dateFrom, string $dateTo, str
     audit_log(
         $pdo,
         'REPORT_EXPORTED',
-        sprintf('Exported CSV Security Incident Report (%s to %s, %d rows).', $dateFrom, $dateTo, count($rows)),
+        sprintf('Exported %s Security Incident Report (%s to %s, %d rows).', strtoupper($fmt), $dateFrom, $dateTo, count($rows)),
         'INFO'
     );
 
-    while (ob_get_level() > 0) {
-        ob_end_clean();
+    $exportRows = [];
+    foreach ($rows as $row) {
+        $exportRows[] = [
+            $row['log_id'],
+            $row['created_at'],
+            $row['username_snapshot'] ?: 'anonymous',
+            $row['action_type'],
+            $row['document_code'],
+            $row['severity'],
+            $row['ip_address'],
+            $row['description'],
+        ];
     }
 
-    $filename = 'securedocs_security_report_' . $dateFrom . '_to_' . $dateTo . '.csv';
-    header('Content-Type: text/csv; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="' . $filename . '"');
-    header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: no-store, no-cache, must-revalidate');
+    stream_tabular_export(
+        $fmt,
+        'securedocs_security_report_' . $dateFrom . '_to_' . $dateTo,
+        'SecureDocs — Security Incident & Audit Report',
+        sprintf('Period: %s to %s | Severity: %s | Rows: %d', $dateFrom, $dateTo, $severity !== '' ? $severity : 'All', count($exportRows)),
+        ['Log ID', 'Timestamp', 'Actor Username', 'Action Type', 'Document Code', 'Severity', 'IP Address', 'Description'],
+        $exportRows,
+        [0.7, 1.4, 1.2, 1.7, 1.1, 0.8, 1.1, 3.0]
+    );
+}
 
-    $out = fopen('php://output', 'wb');
-    if ($out !== false) {
-        fwrite($out, "\xEF\xBB\xBF");
-        fputcsv($out, ['Log ID', 'Timestamp', 'Actor Username', 'Action Type', 'Document Code', 'Severity', 'IP Address', 'Description']);
-        foreach ($rows as $row) {
-            fputcsv($out, [
-                csv_safe_cell($row['log_id']),
-                csv_safe_cell($row['created_at']),
-                csv_safe_cell($row['username_snapshot'] ?: 'anonymous'),
-                csv_safe_cell($row['action_type']),
-                csv_safe_cell($row['document_code']),
-                csv_safe_cell($row['severity']),
-                csv_safe_cell($row['ip_address']),
-                csv_safe_cell($row['description']),
-            ]);
-        }
-        fclose($out);
-    }
-    exit;
+/**
+ * Streams a formula-injection-safe CSV export of audit logs within the selected window.
+ */
+function stream_audit_csv_export(PDO $pdo, string $dateFrom, string $dateTo, string $severity, bool $excludeAuthTracking = false): never
+{
+    stream_audit_report_export($pdo, $dateFrom, $dateTo, $severity, $excludeAuthTracking, 'csv');
 }
